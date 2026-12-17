@@ -791,3 +791,87 @@ fi
             .contains("writing JSON event")
     );
 }
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}: {output:?}");
+}
+
+#[test]
+fn since_selects_changed_lines_for_runs_lists_and_reruns() {
+    let fixture = Fixture::new("[go]\n");
+    let unversioned = fixture.run(&["run", "--since", "main"]);
+    assert_eq!(unversioned.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&unversioned.stderr).contains("Git working tree"));
+    git(&fixture.root, &["init", "-q", "-b", "main"]);
+    fs::write(fixture.root.join(".gitignore"), ".mutie\n").unwrap();
+    git(&fixture.root, &["add", "-A"]);
+    git(&fixture.root, &["commit", "-q", "-m", "start"]);
+    let unknown = fixture.run(&["list", "--since", "missing"]);
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown Git revision"));
+    assert!(!fixture.temp.path().join("calls").exists());
+
+    fs::write(
+        fixture.root.join("a.go"),
+        "package p\nvar a = true\nvar added = false\n",
+    )
+    .unwrap();
+    let listed = success(&fixture.run(&["list", "--since", "main"]));
+    assert!(listed.contains("a.go:3:13") && !listed.contains("b.go"));
+    assert!(!listed.contains("a.go:2"));
+    let (directory, metadata, inventory) = report(&fixture.run(&["run", "--since", "main"]));
+    assert_eq!(metadata["effective_config"]["since"]["revision"], "main");
+    assert_eq!(
+        metadata["effective_config"]["since"]["base"]
+            .as_str()
+            .unwrap()
+            .len(),
+        40
+    );
+    assert_eq!(metadata["score"]["scope"], "changed");
+    let mutations = inventory["mutations"].as_array().unwrap();
+    assert_eq!(mutations.len(), 1);
+    assert_eq!(mutations[0]["line"], 3);
+    // The saved score and selection must pass the reader before a rerun.
+    let directory = directory.to_str().unwrap();
+    let (_, metadata, inventory) = report(&fixture.run(&["rerun", directory, "--missed"]));
+    assert_eq!(metadata["score"]["scope"], "rerun");
+    assert_eq!(inventory["mutations"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn since_without_source_changes_passes_policies_without_running_tests() {
+    let fixture = Fixture::new("min_score=100\nfail_on_missed=true\n[go]\n");
+    git(&fixture.root, &["init", "-q", "-b", "main"]);
+    git(&fixture.root, &["add", "-A"]);
+    git(&fixture.root, &["commit", "-q", "-m", "start"]);
+    fs::write(fixture.root.join("NOTES.md"), "notes\n").unwrap();
+    let output = fixture.run(&["run", "--since", "HEAD"]);
+    let text = success(&output);
+    assert!(text.contains("tests were not run"), "{text}");
+    assert!(!fixture.temp.path().join("calls").exists());
+    let (directory, metadata, inventory) = report(&output);
+    assert_eq!(metadata["status"], "completed");
+    assert_eq!(metadata["score_policy"]["status"], "not_evaluated");
+    assert_eq!(inventory["complete"], true);
+    let shown = success(&fixture.run(&["rerun", directory.to_str().unwrap(), "--dry-run"]));
+    assert!(shown.contains("Found 0 mutations"), "{shown}");
+    let json = success(&fixture.run(&["run", "--since", "HEAD", "--json"]));
+    for line in json.lines() {
+        serde_json::from_str::<Value>(line).unwrap();
+    }
+    // An empty ordinary filter still fails the same gate.
+    fs::write(
+        fixture.root.join("mutie.toml"),
+        "min_score=100\n[go]\ninclude=['none.go']\n",
+    )
+    .unwrap();
+    assert_eq!(fixture.run(&["run"]).status.code(), Some(3));
+}

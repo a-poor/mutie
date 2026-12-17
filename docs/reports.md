@@ -382,7 +382,8 @@ JSON fields are required, and browsing an older report does not rewrite its summ
 
 `run.json` includes `effective_config` with all merged settings, the resolved Go
 language, absolute module/output paths, and the config file path (`null` when
-absent). Its `timeout` is `null` when using the automatic policy; the actual
+absent). `since`, present only for `--since` runs, holds the requested `revision` and
+the `base` commit it was compared with. `timeout` is `null` when using the automatic policy; the actual
 deadline, once determined, is in `mutation_timeout_seconds`. Configured `jobs`
 and `requested_workers` describe the requested concurrency; `workers` records the
 number used, capped by the mutation count. Configuration timeout values use

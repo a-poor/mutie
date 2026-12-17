@@ -5,7 +5,7 @@
 ## Linux CI
 
 [Linux CI](https://github.com/a-poor/mutie/actions/workflows/ci.yml) runs on pushes
-to `main`, pull requests and manual dispatches. It uses Ubuntu 24.04, Rust 1.99.1
+to `main`, pull requests and manual dispatches. It uses Ubuntu 24.04, Rust 1.100.1
 and Go 1.27.2. Separate jobs run:
 
 - Rustfmt, Clippy with warnings denied, the normal test suite and crate packaging.
@@ -20,12 +20,10 @@ and Go 1.27.2. Separate jobs run:
   The new `node::recipe_tests::` groups add composed prerequisite/budget controls,
   imported-helper ownership and deferred dependency-loading errors. They use real
   Node with deterministic prerequisite programs; actual lint tools are exercised
-  in the [external-project evidence](../benchmarks/node-eslint.md). These new
-  groups are configured locally and await a push for remote Linux validation.
+  in the [external-project evidence](../benchmarks/node-eslint.md).
 - Bun 1.3.11 JavaScript and TypeScript workflows, review/policies, native outcomes,
-  resource limits and descendant cleanup. A second matrix entry now configures
-  the same checks for Bun 1.4.4; its remote validation awaits a push. Both pass
-  local native/workflow controls; see the [runtime audit](../benchmarks/bun-runtime-compatibility.md).
+  resource limits and descendant cleanup. A second matrix entry runs
+  the same checks for Bun 1.4.4; see the [runtime audit](../benchmarks/bun-runtime-compatibility.md).
 - Vitest 4.1.9 JavaScript and TypeScript workflows, review/policies, lifecycle
   attribution and cleanup, using Node 24.22.0 and the frozen pnpm 11.10.0 fixture.
 - A separate Vitest compatibility job is configured for 4.1.5 / Vite 8.0.10 /

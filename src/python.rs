@@ -139,23 +139,25 @@ async fn helper(
     serde_json::from_reader(output.stdout.reader()?).context("reading Python validation evidence")
 }
 
-pub async fn list(
-    root: &Path,
-    executable: &Path,
-    include: &[String],
-    exclude: &[String],
-    operators: &[crate::mutation::Operator],
-    json: bool,
-    cancellation: &Cancellation,
-) -> Result<()> {
+pub async fn list(config: &crate::config::RunConfig, cancellation: &Cancellation) -> Result<()> {
+    let executable = config
+        .python
+        .as_deref()
+        .context("missing Python launcher")?;
     // Resolve relative launchers before changing cwd, but preserve venv symlinks.
     let executable = std::path::absolute(executable)?;
-    let root = root.canonicalize().context("resolving Python project")?;
+    let root = config
+        .module_root
+        .canonicalize()
+        .context("resolving Python project")?;
     let identity = helper(&executable, RUNTIME, &[], cancellation).await?;
     let project = project::Project::load(&root, &executable, cancellation).await?;
     let scope = project.value()?;
-    let mut found = project.discover(&crate::mutation::Scope::new(include, exclude)?)?;
-    found.retain(|m| operators.is_empty() || operators.contains(&m.operator));
+    let found = project.discover(&crate::mutation::Scope::new(
+        &config.include,
+        &config.exclude,
+    )?)?;
+    let found = config.select(found)?;
     ensure!(
         identity == helper(&executable, RUNTIME, &[], cancellation).await?,
         "Python runtime changed during discovery"
@@ -171,7 +173,7 @@ pub async fn list(
             .await?,
         "Python project changed during discovery"
     );
-    if json {
+    if config.json {
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({

@@ -6,9 +6,13 @@ input files/modes, declared environment and generated output identity. Keep
 scripts/generated code outside discovery; clean all local packages before cached
 candidates. Stronger integration tests are allowed only with matching pristine
 build evidence. Preserve error/compile/timeout distinctions and descendant cleanup.
-Inactive release-profile chains and explicit non-host target flags are accepted;
-active dev/test/compiler settings, proc-macro members and external paths remain
-separate scopes. This supersedes historical build-script exclusions below.
+Manifest profiles (including dev/test), lockfile-pinned git dependencies, multiple
+binaries, Cargo aliases, a root `rust-toolchain(.toml)` and explicit non-host target
+flags are accepted. Keep rejecting toolchain files outside the project root and
+custom toolchain paths: isolated copies would not select them. Unparseable modules
+are reported exclusions; unparseable crate roots stay errors. Compiler overrides,
+feature-gated targets, proc-macro members and external paths remain separate scopes.
+This supersedes historical Rust exclusions below.
 Unchanged ripgrep has 1,209 passing tests and a bounded 16-candidate sample
 (six kills, ten survivors); four separate-copy tests kill seven survivors with
 1,213 tests. Preserve original inputs/scores/reports and the three unresolved
@@ -30,7 +34,12 @@ are relative to the config file; source globs are relative to the selected proje
 Presentation/verbosity are invocation-only: automatic live output, `--plain`, or
 streaming `--json` for run/rerun. The two flags conflict; `--ui` was removed.
 Source/operator/policy/runner settings are config
-fields; jobs/timeout retain CLI overrides. See `docs/usage.md` for migration.
+fields; jobs/timeout retain CLI overrides. The one invocation-only source filter is
+`--since REVISION` on run/list (`src/changes.rs`): added/modified lines relative to the
+merge base, including uncommitted and untracked files. Keep Git read-only, never run
+it in copies, keep full test suites, and keep its `changed` score scope separate:
+only an empty changed selection skips `min_score`. Rust `build_cache` defaults to
+`worker`; `fresh` is the cross-check. See `docs/usage.md` for migration.
 Historical command spellings below and in benchmarks describe retained evidence.
 Adapter test fixtures materialize settings in external config files through
 `tests/support/invocation.rs`; CLI/config contract tests invoke the binary directly.
@@ -161,7 +170,7 @@ Rust packages and scoped Vitest packages, plus a validated scoped JavaScript/nat
   `benchmarks/rust-dismissals.md` records Rust review and policy validation.
 - `tests/rust_workflow.rs` runs real Cargo workflows with `--ignored`; keep these
   opt-in so Mutie's default self-test suite cannot recursively run mutations.
-  `tests/support/rust_cache.rs` checks opt-in worker-local Cargo dependency reuse
+  `tests/support/rust_cache.rs` checks worker-local Cargo dependency reuse
   against fresh builds, backdated source, restoration and stronger-test reruns.
   `benchmarks/rust-build-cache.md` records the controlled Mutie comparison.
 - `tests/fixtures/rust-boundaries/` checks Rust ordering mutations, generic
@@ -1033,7 +1042,7 @@ addition, then passes 5,989 tests. All 491 original inputs remain unchanged; thi
 is not unchanged-installation acceptance. Separate stronger tests kill the public
 identical-`this` diagnostic survivor and three internal promise-union survivors; do not
 claim the latter are public-rule failures. Preserve failed lint reports, pending
-work and original 0% selection scores. New Node CI controls remain unpushed.
+work and original 0% selection scores. The new Node CI controls pass remotely.
 
 `benchmarks/bun-runtime-compatibility.md` adds exact Bun 1.4.4+38afee6c8 alongside
 1.3.11+af24e281e. Preserve selected runtime/revision matching from private probes
@@ -1048,4 +1057,5 @@ original reports and reject cross-runtime reruns before baseline/mutations.
 failures on 1.3.11, then 1,709 passes/two original skips on 1.4.4 with the complete
 package test command. Elysia remains unsupported by Mutie. Prioritize complete
 build/command attribution, rebuilt artifacts, owned dependencies/nested packages,
-configuration, assets and skip identity before scoring it. New CI remains unpushed.
+configuration, assets and skip identity before scoring it. All eleven Linux CI
+jobs for `3d25c01` pass (run `42844903180`).

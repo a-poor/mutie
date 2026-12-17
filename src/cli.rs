@@ -100,6 +100,14 @@ pub struct RunArgs {
     pub presentation: PresentationArgs,
 }
 
+#[derive(Debug, Default, Args)]
+pub struct SelectionArgs {
+    /// Mutate only lines changed since this branch diverged from a Git revision,
+    /// including uncommitted and untracked work; the full test suite still runs
+    #[arg(long, value_name = "REVISION")]
+    pub since: Option<String>,
+}
+
 #[derive(Debug, Args)]
 pub struct PreviewArgs {
     #[command(flatten)]
@@ -129,9 +137,19 @@ pub struct RerunArgs {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Run mutation testing
-    Run(RunArgs),
+    Run {
+        #[command(flatten)]
+        run: RunArgs,
+        #[command(flatten)]
+        selection: SelectionArgs,
+    },
     /// List mutations without running tests or saving a report
-    List(PreviewArgs),
+    List {
+        #[command(flatten)]
+        preview: PreviewArgs,
+        #[command(flatten)]
+        selection: SelectionArgs,
+    },
     /// Validate the project and run its isolated baseline without mutations or reports
     Check(PreviewArgs),
     /// Rerun mutations selected from a saved run
@@ -200,6 +218,7 @@ pub struct Invocation {
     pub check: bool,
     pub json: bool,
     pub metadata_only: bool,
+    pub since: Option<String>,
     pub rerun: Option<PathBuf>,
     pub missed: bool,
     pub ids: Vec<NonZeroUsize>,
@@ -215,6 +234,7 @@ impl Invocation {
             check: false,
             json: false,
             metadata_only: false,
+            since: None,
             rerun: None,
             missed: false,
             ids: Vec::new(),
@@ -301,8 +321,8 @@ pub enum Lang {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum RustBuildCache {
-    #[default]
     Fresh,
+    #[default]
     Worker,
 }
 
@@ -310,7 +330,7 @@ pub enum RustBuildCache {
 impl From<Cli> for Invocation {
     fn from(cli: Cli) -> Self {
         match cli.command.unwrap() {
-            Command::Run(args) => Self::run(args),
+            Command::Run { run, .. } => Self::run(run),
             _ => panic!("expected run arguments"),
         }
     }
@@ -337,6 +357,9 @@ mod tests {
             vec!["mutie", "rerun"],
             vec!["mutie", "list", "--jobs", "2"],
             vec!["mutie", "check", "--ui", "interactive"],
+            vec!["mutie", "check", "--since", "main"],
+            vec!["mutie", "rerun", "saved", "--since", "main"],
+            vec!["mutie", "run", "--since"],
             vec!["mutie", "run", "--ui", "plain"],
             vec!["mutie", "run", "--plain", "--json"],
             vec!["mutie", "rerun", "saved", "--json", "--plain"],
@@ -351,13 +374,16 @@ mod tests {
         for command in ["run", "list", "check"] {
             Cli::try_parse_from(["mutie", command, "--lang", "js", "--config", "ci.toml"]).unwrap();
         }
-        let Some(Command::Run(args)) = Cli::try_parse_from(["mutie", "run", "--json"])
-            .unwrap()
-            .command
+        let Some(Command::Run { run, selection }) =
+            Cli::try_parse_from(["mutie", "run", "--json", "--since", "main"])
+                .unwrap()
+                .command
         else {
             panic!("expected run");
         };
-        assert!(Invocation::run(args).json);
+        assert!(Invocation::run(run).json);
+        assert_eq!(selection.since.as_deref(), Some("main"));
+        Cli::try_parse_from(["mutie", "list", "--since", "HEAD~2", "--json"]).unwrap();
         let cli = Cli::try_parse_from([
             "mutie",
             "rerun",

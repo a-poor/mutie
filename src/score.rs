@@ -64,13 +64,17 @@ impl fmt::Display for MinimumScore {
 pub enum ScoreScope {
     AllDiscovered,
     Filtered,
+    /// Only lines changed since a Git revision, possibly with other filters.
+    Changed,
     Rerun,
 }
 
 impl ScoreScope {
-    pub fn selected(rerun: bool, filtered: bool) -> Self {
+    pub fn selected(rerun: bool, changed: bool, filtered: bool) -> Self {
         if rerun {
             Self::Rerun
+        } else if changed {
+            Self::Changed
         } else if filtered {
             Self::Filtered
         } else {
@@ -84,6 +88,7 @@ impl fmt::Display for ScoreScope {
         f.write_str(match self {
             Self::AllDiscovered => "all discovered mutations",
             Self::Filtered => "filtered selection only",
+            Self::Changed => "changed lines only",
             Self::Rerun => "rerun selection only",
         })
     }
@@ -176,6 +181,11 @@ impl MutationScore {
             .unwrap_or_else(|| "unavailable".into())
     }
 
+    fn is_empty(&self) -> bool {
+        self.killed + self.missed + self.timeout + self.build_failed + self.errors + self.unfinished
+            == 0
+    }
+
     /// Counts and status must match exactly. JSON float decoding can shift the
     /// derived percentage by a few ULPs; it never supplies threshold evidence.
     pub fn matches_saved(&self, saved: &Self) -> bool {
@@ -230,6 +240,13 @@ impl ScorePolicy {
         };
         match score.unavailable_reason {
             Some(Unavailable::IncompleteRun | Unavailable::ExecutionErrors) => {
+                Self::NotEvaluated { minimum }
+            }
+            // A change without mutable lines (such as documentation) has nothing to
+            // gate. Elsewhere an empty selection usually means a mistaken filter.
+            Some(Unavailable::NoScoredMutations)
+                if score.scope == ScoreScope::Changed && score.is_empty() =>
+            {
                 Self::NotEvaluated { minimum }
             }
             Some(Unavailable::NoScoredMutations) => Self::Failed { minimum },
@@ -319,6 +336,25 @@ mod tests {
             (1, 1, 2)
         );
         assert!(score.details().contains("filtered selection only"));
+    }
+
+    #[test]
+    fn only_an_empty_changed_selection_skips_the_threshold() {
+        let minimum = Some("100".parse().unwrap());
+        let evaluate = |scope, outcomes: &[Outcome]| {
+            let score = MutationScore::calculate(
+                scope,
+                RunStatus::Completed,
+                true,
+                outcomes.iter().map(|&outcome| (Some(outcome), false)),
+            );
+            ScorePolicy::evaluate(minimum, &score).failed()
+        };
+        assert!(!evaluate(ScoreScope::Changed, &[]));
+        assert!(evaluate(ScoreScope::Filtered, &[]));
+        for outcome in [Outcome::Timeout, Outcome::BuildFailed, Outcome::Missed] {
+            assert!(evaluate(ScoreScope::Changed, &[outcome]), "{outcome:?}");
+        }
     }
 
     #[test]

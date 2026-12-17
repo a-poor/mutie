@@ -108,6 +108,7 @@ struct ScoreConfig {
     operators: Vec<Operator>,
     #[serde(default)]
     rust_packages: Vec<String>,
+    since: Option<serde_json::Value>,
     rerun: Option<serde_json::Value>,
     min_score: Option<MinimumScore>,
 }
@@ -605,6 +606,7 @@ impl LoadedReport {
             let expected = MutationScore::calculate(
                 ScoreScope::selected(
                     config.rerun.is_some(),
+                    config.since.is_some(),
                     !config.include.is_empty()
                         || !config.exclude.is_empty()
                         || !config.operators.is_empty()

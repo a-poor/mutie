@@ -147,11 +147,16 @@ impl Walker<'_> {
             .parser
             .parse(&source, None)
             .context("Rust parser did not return a tree")?;
-        ensure!(
-            !tree.root_node().has_error(),
-            "could not parse {} as Rust",
-            path.display()
-        );
+        if tree.root_node().has_error() {
+            // The pinned grammar can lag rustc. Skipping a module is reported;
+            // skipping a crate root would silently hide the entire target.
+            ensure!(!entry, "could not parse {} as Rust", path.display());
+            self.exclude(
+                &path,
+                "unparseable by Mutie's Rust grammar (including its child modules)",
+            );
+            return Ok(());
+        }
         let file = Arc::new(SourceFile {
             path: path.clone(),
             fingerprint: format!("sha256:{:x}", Sha256::digest(source.as_bytes())),
@@ -829,6 +834,35 @@ mod tests {
         );
         assert_eq!(scan(&root, &["src/main.rs".into()])?.mutations.len(), 2);
         assert_eq!(scan(&root, &["src/flags.rs".into()])?.mutations.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn unparseable_modules_are_reported_but_crate_roots_stay_fatal() -> Result<()> {
+        let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
+        let root = temp.path();
+        fs::create_dir(root.join("src"))?;
+        fs::write(
+            root.join("src/main.rs"),
+            "mod broken;\nfn main() { let included = true; }\n",
+        )?;
+        fs::write(root.join("src/broken.rs"), "fn unfinished( {")?;
+        let found = scan(root, &[])?;
+        assert_eq!(found.mutations.len(), 1);
+        assert_eq!(found.mutations[0].file.path, Path::new("src/main.rs"));
+        assert!(
+            found
+                .exclusions
+                .iter()
+                .any(|reason| reason.starts_with("src/broken.rs: unparseable"))
+        );
+        fs::write(root.join("src/main.rs"), "fn unfinished( {")?;
+        assert!(
+            scan(root, &[])
+                .unwrap_err()
+                .to_string()
+                .contains("could not parse src/main.rs")
+        );
         Ok(())
     }
 

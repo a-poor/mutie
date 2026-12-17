@@ -48,29 +48,20 @@ fn read_evidence(path: &Path) -> Result<String> {
     Ok(text)
 }
 
-pub fn list(
-    root: &Path,
-    include: &[String],
-    exclude: &[String],
-    operators: &[crate::mutation::Operator],
-    json: bool,
-    cancellation: &Cancellation,
-) -> Result<()> {
-    let project = project::Project::load(root, cancellation)?;
+pub fn list(config: &crate::config::RunConfig, cancellation: &Cancellation) -> Result<()> {
+    let project = project::Project::load(&config.module_root, cancellation)?;
     let mut found = crate::javascript::discover_bun(
         &project.root,
-        &crate::mutation::Scope::new(include, exclude)?,
+        &crate::mutation::Scope::new(&config.include, &config.exclude)?,
         cancellation,
     )?;
-    found
-        .mutations
-        .retain(|m| operators.is_empty() || operators.contains(&m.operator));
+    found.mutations = config.select(found.mutations)?;
     // Validation and discovery read the same original inputs; fail if they changed.
     ensure!(
         project.files == project::Project::load(&project.root, cancellation)?.files,
         "Bun inputs changed during discovery"
     );
-    if json {
+    if config.json {
         let mutations: Vec<_> = found
             .mutations
             .iter()

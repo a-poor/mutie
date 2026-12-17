@@ -116,8 +116,8 @@ fn library_metadata_matches_explicit_and_automatic_targets() {
     }
     fs::create_dir(fixture.root.join("src/bin")).unwrap();
     fs::write(fixture.root.join("src/bin/extra.rs"), "fn main() {}\n").unwrap();
-    let rejected = fixture.run(&["--list"]);
-    assert!(!rejected.status.success());
+    let listing = fixture.run(&["--list"]);
+    assert!(listing.status.success(), "{listing:?}");
     fixture.preserved();
 }
 

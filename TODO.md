@@ -106,7 +106,7 @@ Split implementation goals by language/runner when acceptance becomes too large.
    inherited/globbed fixture coverage, full cross-member tests, all-local-package
    cache cleanup, and unchanged UCD Generate findings with three stronger-test kills.
    The later [build-script slice](benchmarks/rust-build-scripts.md) extends this
-   scope; proc-macro members, external paths and custom dev/test profiles remain limits.
+   scope; proc-macro members and external paths remain limits.
 4. [x] **Scoped expression-operator parity.** Add missing arithmetic/modulo, comparison
    inversion/boundaries, logical swaps and negation removal by language. Preserve
    evaluation/grouping, short-circuit and overloaded/coercion semantics; retain
@@ -304,7 +304,7 @@ Split implementation goals by language/runner when acceptance becomes too large.
    incomplete scores; separate stronger tests kill one public diagnostic survivor
    and three internal helper survivors. Exact worker/body ownership and loader ledgers
    prevent helper ambiguity or dependency loading failures from supplying kills.
-   New Node regression controls await remote CI after commit/push. This is not
+   New Node regression controls pass in Linux CI. This is not
    unchanged-installation acceptance or a full-project score.
    Bun follow-up: [Elysia's complete native package command](benchmarks/bun-elysia-baseline.md)
    exposes four failures on 1.3.11 and passes on 1.4.4 with two original skips.
@@ -314,8 +314,19 @@ Split implementation goals by language/runner when acceptance becomes too large.
    preserved; cross-runtime reruns fail before tests. Elysia still needs complete
    build/command attribution, fresh generated artifacts, owned dependencies and
    nested packages, audited configuration, inert assets and original skip identity.
-   Do not claim Elysia mutation support from its native baseline. The new Bun
-   matrix entry awaits remote CI after push.
+   Do not claim Elysia mutation support from its native baseline. All eleven
+   Linux CI jobs for `3d25c01` pass, including the new Bun matrix entry.
+   Rust admission follow-up: a local sample of 27 ordinary Rust/Go projects found
+   11 rejected by `list`. Git dependencies, dev/test profiles, aliases, a root
+   toolchain file, multiple binaries and skipped unparseable modules now admit
+   eight more without changing execution identity. Feature-gated targets and
+   path dependencies outside a workspace remain rejected.
+   Cargo 1.100 moved captured build-script directives from `output` to
+   `run/stdout`, which broke every project build script on current stable; both
+   layouts are now read, and CI pins 1.100.1.
+   Everyday feedback follow-up: `--since REVISION` mutates only lines changed since
+   a branch point in every language, and worker-local Cargo dependency reuse is the
+   default. [Usage](docs/usage.md#changed-lines) has the selection rules.
    Other runner/configuration gaps and broader project/platform evidence remain open.
 8. [ ] **Public release qualification and documentation.** Automate a documented
    macOS/Linux test matrix including real adapters and supported versions; verify
@@ -897,7 +908,7 @@ it does not imply general Cargo/workspace support.
   racing forks and explicitly release report locks before closing their owning
   descriptors. The isolated EOF regression passes 100/100 runs; all 198 default
   tests pass. See `benchmarks/process-reliability.md` for evidence and validation
-  limits. Keep cache reuse opt-in.
+  limits. Cache reuse became the default in December 2026.
 - [x] Stabilize nested parallel Mutie self-testing before accepting new runtime
   or finding-quality evidence. The reliability follow-up passes 198 default
   tests; all 16 Rust workflows pass either in the suite or focused rechecks, but

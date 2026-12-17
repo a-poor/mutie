@@ -76,7 +76,12 @@ and runtime version, infers only unambiguous choices, and supports explicit and
 noninteractive configuration. TOML/CLI overrides retain existing precedence.
 Runner flags require validated semantics and saved execution identity; arbitrary
 commands or flags must not bypass complete test inventory or failure attribution.
-Source filters and test selection are separate concepts. See the
+Source filters and test selection are separate concepts. `--since REVISION` is an
+invocation-only source filter: `src/changes.rs` asks Git once which lines differ from
+the merge base, then discovery results are filtered by line alongside operators.
+Git never reads the snapshots; a fingerprint check rejects a changed file whose bytes
+differ between the comparison and the snapshot. Scores use a separate `changed`
+scope, and only an empty selection in that scope leaves `min_score` unevaluated. See the
 [onboarding contract](benchmarks/project-init.md) for implemented setup and future
 runner-option/operator-exclusion semantics. Exact-byte observers
 mean runner upgrades require attribution/regression validation, not just matching
@@ -94,8 +99,10 @@ all workspace members. Worker caches clean every local package to prevent stale
 internal-dependency results. Root/member manifests, lockfile, selection and toolchain
 bind focused reruns. [Workspace acceptance](benchmarks/rust-workspaces.md) supersedes
 historical workspace exclusions below. The subsequent build-script slice also
-supersedes historical project-build-script exclusions. Proc macros, external paths
-and custom dev/test profiles remain outside the supported scope.
+supersedes historical project-build-script exclusions. Git dependencies, dev/test profiles,
+multiple binaries and a root toolchain file are also accepted: the lockfile and
+manifest fingerprints and recorded tool versions already bind them to reruns.
+Proc macros and external paths remain outside the supported scope.
 
 Linux CI explicitly opts into native runner workflows on pinned toolchains,
 with separate Go, Rust, Node, Bun, Vitest and Python jobs. Installed Vitest/Python
@@ -346,7 +353,7 @@ rejected so a configured build directory cannot hide source or test inputs.
 Resolve layout before copying, and run Cargo from the isolated package, never
 the caller's source directory.
 
-By default, give the baseline and **each mutation** fresh owned target/build
+Give the baseline, and **each mutation** in `fresh` mode, empty owned target/build
 directories outside the resettable source copy. Never share
 compiled artifacts between concurrent workers or reuse the user's outputs.
 Set both final and intermediate output destinations explicitly, including child
@@ -356,7 +363,7 @@ settings; overriding only one is insufficient when both are configured. Give
 child commands owned `TMPDIR`/`TMP`/`TEMP` directories, and clean up only owned
 paths after all processes have exited, including timeout/interruption paths.
 
-The opt-in `--rust-build-cache worker` mode retains dependency artifacts in a
+The default `build_cache = "worker"` mode retains dependency artifacts in a
 `BuildCache` owned by each worker across jobs. The baseline remains fresh. Before
 every mutation build, invoke `cargo clean --locked --package PACKAGE` against
 that worker's owned directories from the restored workspace. Cargo removes the
@@ -372,7 +379,8 @@ and neither starts compilation/tests. Preserve cleanup diagnostics alongside
 later phase output, including a compiler startup failure. Record the selected
 mode in effective configuration and the text summary. Reruns may select a
 different mode without changing mutation identity; `fresh` remains the reference
-and default. This is dependency artifact reuse, not reuse of test results.
+for cross-checks. `worker` became the default after fixture, workspace and
+real-project runs matched `fresh` outcome by outcome. This is dependency artifact reuse, not reuse of test results.
 
 Retain the normal Cargo registry/download cache; do not run `cargo clean` against
 the source project or delete its caches. Require locked dependency resolution;
@@ -393,7 +401,7 @@ diagnostics need not be identical. Current timeouts, workers, filters, limits,
 and policies apply. Browser exports explicitly select Rust without executing it.
 
 Project/ancestor Cargo configuration, compiler wrappers, custom rustflags/cfg,
-toolchain override files and externally redirected sources receive explicit validation;
+toolchain files outside the project root and externally redirected sources receive explicit validation;
 unsupported semantic overrides must fail with an explanation rather than be
 silently discarded or read differently after copying. The audited projects do
 not require these overrides. Artifact-location settings are overridden to owned
@@ -469,10 +477,10 @@ The first implementation step replaces the saved single-binary fields with a
 sorted production-target inventory: kind, name, source and edition. Readers
 normalize legacy binary identities; reports missing manifest/toolchain evidence
 remain inspectable but cannot rerun. Mixed identity formats, malformed paths,
-empty inventories and duplicate target kinds are rejected. Reruns compare the
+empty inventories, duplicate libraries and duplicate binary names are rejected. Reruns compare the
 complete target inventory, and current binary metadata must match its selected
 identity and crate type. Manifest/metadata validation now accepts ordinary libraries
-alone or alongside one binary, including explicit names/paths and `lib`/`rlib`
+alone or alongside binaries, including explicit names/paths and `lib`/`rlib`
 outputs. Discovery traverses all production roots and deduplicates shared source
 mutations in stable file/range order. A shared file used both as a crate root and
 a module is traversed in both module-resolution contexts. Standard harnesses
