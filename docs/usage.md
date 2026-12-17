@@ -15,6 +15,7 @@ mutie init
 mutie list
 mutie check
 mutie run
+mutie run --since main
 mutie rerun /path/to/saved/run --missed
 mutie rerun /path/to/saved/run --id 9,11 --dry-run
 mutie report /path/to/saved/run
@@ -44,9 +45,37 @@ Bun listing does not launch Bun; Python listing audits without importing project
 code. Other runners may need their language tools for discovery.
 
 `run` and `rerun` accept `--jobs N`, `--timeout SECONDS`, `--plain` or `--json`,
-and `--verbose`. `rerun` additionally accepts `--missed`, repeatable/comma-separated
+and `--verbose`. `run` and `list` also accept [`--since REVISION`](#changed-lines).
+`rerun` additionally accepts `--missed`, repeatable/comma-separated
 `--id`, and `--dry-run` to preview its saved selection. Source filters, operators,
 runner settings, output locations and score policies belong in config.
+
+### Changed lines
+
+`--since REVISION` keeps only mutations that touch lines you've added or modified:
+
+```sh
+mutie run --since main      # everything on this branch, committed or not
+mutie run --since HEAD      # uncommitted work only
+mutie list --since HEAD~3   # preview without running tests
+```
+
+Mutie compares the working tree with the commit where `HEAD` diverged from the
+revision, so newer commits on `main` don't count as your changes. Staged, unstaged
+and untracked files are included; ignored files are not. A mutation spanning several
+lines is kept when any of them changed. Renamed files contribute only their edited
+lines. Deleting code leaves no new line to mutate, so a deletion alone selects nothing.
+
+The option works with every language and combines with `include`, `exclude`,
+`operators` and Rust `packages` from config. It needs `git`, a working tree and the
+branch's history; a shallow CI clone must fetch enough of it. The baseline and every
+mutation still run the full configured tests. If no source file for the selected
+language has changed lines, the run saves an empty completed report and skips the baseline.
+
+Scores cover only the selected mutations and are labeled `changed`. `min_score` is
+not evaluated when nothing was selected, so a documentation-only change passes.
+After improving tests, use `mutie rerun RUN --missed`; `--since` sees only the test edits.
+The saved run records the revision and the compared commit.
 
 ## Configuration
 
@@ -155,7 +184,7 @@ refreshes that selection on focused reruns. Other runners require full-suite tes
 [rust]
 path = "."
 packages = ["core"] # workspace members to mutate; [] means all members
-build_cache = "worker" # default: "fresh"
+build_cache = "worker" # the default; "fresh" rebuilds everything each time
 
 [python]
 enabled = false
@@ -165,8 +194,10 @@ continue_on_error = 2 # optional; stop at this many verified candidate errors
 ```
 
 Rust always tests all supported workspace members, even when `packages` narrows
-mutation locations. `worker` opts into worker-local Cargo dependency reuse; local
-packages are rebuilt and identity checks remain mandatory.
+mutation locations. By default each worker reuses its own compiled Cargo dependencies
+between mutations; local packages are always rebuilt and identity checks remain
+mandatory. `"fresh"` rebuilds dependencies too, which is slower but a useful
+cross-check for a surprising result.
 
 Python's executable is its pinned virtual-environment launcher. Mutie preserves
 that launcher symlink rather than resolving it to the base interpreter. Init does

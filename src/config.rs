@@ -1,6 +1,7 @@
 use crate::{
+    changes::Changes,
     cli::{Invocation, JsRunner, Lang, Language, RustBuildCache, TestScope, UiMode},
-    mutation::Operator,
+    mutation::{Mutation, Operator},
     rerun::{RerunFilter, RerunMode, RerunRequest},
     score::{MinimumScore, ScoreScope},
 };
@@ -149,6 +150,9 @@ pub struct RunConfig {
     pub exclude: Vec<String>,
     /// Empty means all operators; selection is applied after dismissal matching.
     pub operators: Vec<Operator>,
+    /// Invocation-only line selection, applied together with operators.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<Changes>,
     pub timeout: Option<NonZeroU64>,
     pub max_log_bytes: Option<NonZeroUsize>,
     pub max_capture_bytes: Option<NonZeroUsize>,
@@ -360,17 +364,19 @@ impl RunConfig {
             cli.metadata_only || lang != Lang::Python || python.is_some(),
             "Python requires [python].executable pointing to its pinned virtual-environment launcher"
         );
-        let config = Self {
+        let mut config = Self {
             module_root: root,
             config_file,
             lang,
             python,
-            rust_build_cache: file
-                .rust
-                .as_ref()
-                .and_then(|v| v.build_cache)
-                .filter(|_| lang == Lang::Rust)
-                .unwrap_or_default(),
+            rust_build_cache: if lang == Lang::Rust {
+                file.rust
+                    .as_ref()
+                    .and_then(|v| v.build_cache)
+                    .unwrap_or_default()
+            } else {
+                RustBuildCache::Fresh
+            },
             rust_packages,
             continue_on_error: file
                 .python
@@ -394,6 +400,7 @@ impl RunConfig {
             include: settings.include.unwrap_or_default(),
             exclude: settings.exclude.unwrap_or_default(),
             operators,
+            since: None,
             fail_on_missed: settings.fail_on_missed.unwrap_or(false),
             min_score: settings.min_score,
             output_dir,
@@ -488,12 +495,33 @@ impl RunConfig {
                 );
             }
         }
+        config.since = cli
+            .since
+            .map(|revision| Changes::load(&config.module_root, config.lang, &revision))
+            .transpose()?;
         Ok(config)
+    }
+
+    /// Keep mutations matching the operator and changed-line selections.
+    pub fn select(&self, mutations: Vec<Mutation>) -> Result<Vec<Mutation>> {
+        let mut selected = Vec::with_capacity(mutations.len());
+        for mutation in mutations {
+            if (self.operators.is_empty() || self.operators.contains(&mutation.operator))
+                && match &self.since {
+                    Some(changes) => changes.touches(&mutation)?,
+                    None => true,
+                }
+            {
+                selected.push(mutation);
+            }
+        }
+        Ok(selected)
     }
 
     pub fn score_scope(&self) -> ScoreScope {
         ScoreScope::selected(
             self.rerun.is_some(),
+            self.since.is_some(),
             !self.include.is_empty()
                 || !self.exclude.is_empty()
                 || !self.operators.is_empty()

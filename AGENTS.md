@@ -34,7 +34,12 @@ are relative to the config file; source globs are relative to the selected proje
 Presentation/verbosity are invocation-only: automatic live output, `--plain`, or
 streaming `--json` for run/rerun. The two flags conflict; `--ui` was removed.
 Source/operator/policy/runner settings are config
-fields; jobs/timeout retain CLI overrides. See `docs/usage.md` for migration.
+fields; jobs/timeout retain CLI overrides. The one invocation-only source filter is
+`--since REVISION` on run/list (`src/changes.rs`): added/modified lines relative to the
+merge base, including uncommitted and untracked files. Keep Git read-only, never run
+it in copies, keep full test suites, and keep its `changed` score scope separate:
+only an empty changed selection skips `min_score`. Rust `build_cache` defaults to
+`worker`; `fresh` is the cross-check. See `docs/usage.md` for migration.
 Historical command spellings below and in benchmarks describe retained evidence.
 Adapter test fixtures materialize settings in external config files through
 `tests/support/invocation.rs`; CLI/config contract tests invoke the binary directly.
@@ -165,7 +170,7 @@ Rust packages and scoped Vitest packages, plus a validated scoped JavaScript/nat
   `benchmarks/rust-dismissals.md` records Rust review and policy validation.
 - `tests/rust_workflow.rs` runs real Cargo workflows with `--ignored`; keep these
   opt-in so Mutie's default self-test suite cannot recursively run mutations.
-  `tests/support/rust_cache.rs` checks opt-in worker-local Cargo dependency reuse
+  `tests/support/rust_cache.rs` checks worker-local Cargo dependency reuse
   against fresh builds, backdated source, restoration and stronger-test reruns.
   `benchmarks/rust-build-cache.md` records the controlled Mutie comparison.
 - `tests/fixtures/rust-boundaries/` checks Rust ordering mutations, generic

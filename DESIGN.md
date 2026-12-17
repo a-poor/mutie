@@ -76,7 +76,12 @@ and runtime version, infers only unambiguous choices, and supports explicit and
 noninteractive configuration. TOML/CLI overrides retain existing precedence.
 Runner flags require validated semantics and saved execution identity; arbitrary
 commands or flags must not bypass complete test inventory or failure attribution.
-Source filters and test selection are separate concepts. See the
+Source filters and test selection are separate concepts. `--since REVISION` is an
+invocation-only source filter: `src/changes.rs` asks Git once which lines differ from
+the merge base, then discovery results are filtered by line alongside operators.
+Git never reads the snapshots; a fingerprint check rejects a changed file whose bytes
+differ between the comparison and the snapshot. Scores use a separate `changed`
+scope, and only an empty selection in that scope leaves `min_score` unevaluated. See the
 [onboarding contract](benchmarks/project-init.md) for implemented setup and future
 runner-option/operator-exclusion semantics. Exact-byte observers
 mean runner upgrades require attribution/regression validation, not just matching
@@ -348,7 +353,7 @@ rejected so a configured build directory cannot hide source or test inputs.
 Resolve layout before copying, and run Cargo from the isolated package, never
 the caller's source directory.
 
-By default, give the baseline and **each mutation** fresh owned target/build
+Give the baseline, and **each mutation** in `fresh` mode, empty owned target/build
 directories outside the resettable source copy. Never share
 compiled artifacts between concurrent workers or reuse the user's outputs.
 Set both final and intermediate output destinations explicitly, including child
@@ -358,7 +363,7 @@ settings; overriding only one is insufficient when both are configured. Give
 child commands owned `TMPDIR`/`TMP`/`TEMP` directories, and clean up only owned
 paths after all processes have exited, including timeout/interruption paths.
 
-The opt-in `--rust-build-cache worker` mode retains dependency artifacts in a
+The default `build_cache = "worker"` mode retains dependency artifacts in a
 `BuildCache` owned by each worker across jobs. The baseline remains fresh. Before
 every mutation build, invoke `cargo clean --locked --package PACKAGE` against
 that worker's owned directories from the restored workspace. Cargo removes the
@@ -374,7 +379,8 @@ and neither starts compilation/tests. Preserve cleanup diagnostics alongside
 later phase output, including a compiler startup failure. Record the selected
 mode in effective configuration and the text summary. Reruns may select a
 different mode without changing mutation identity; `fresh` remains the reference
-and default. This is dependency artifact reuse, not reuse of test results.
+for cross-checks. `worker` became the default after fixture, workspace and
+real-project runs matched `fresh` outcome by outcome. This is dependency artifact reuse, not reuse of test results.
 
 Retain the normal Cargo registry/download cache; do not run `cargo clean` against
 the source project or delete its caches. Require locked dependency resolution;

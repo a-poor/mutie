@@ -388,19 +388,18 @@ are workspace-relative. Saved reports and browser commands retain the selection.
 Cargo metadata validates the package before the baseline. Mutie compiles tests
 with `cargo test --locked --tests --no-fail-fast --message-format=json --no-run`,
 then runs the same command without `--no-run`. Both phases share one timeout;
-captured diagnostics survive failures, timeout and cancellation. By default each
-baseline and mutation gets fresh owned target/build directories. The input `target/`,
+captured diagnostics survive failures, timeout and cancellation. Every build uses
+owned target/build directories. The input `target/`,
 caller-selected build directories and source files are preserved; the Cargo
-registry/download cache remains available. Fresh builds can be expensive.
+registry/download cache remains available.
 
-Opt into per-worker dependency reuse with `build_cache = "worker"` under `[rust]`
-in `mutie.toml`. The baseline
-still builds fresh. Each worker retains its own dependency artifacts for that
-run, but runs `cargo clean --locked --package PACKAGE` before every mutation's
+The baseline always builds from scratch. Each worker then retains its own dependency
+artifacts for that run, but runs `cargo clean --locked --package PACKAGE` before every mutation's
 compilation (all local packages in a workspace). This forces local binaries, unit tests and integration tests
 to rebuild even when source timestamps move backwards. Caches are never shared
-between workers or runs and are removed when the run ends. Use
-`build_cache = "fresh"` to select the default behavior explicitly. Saved
+between workers or runs and are removed when the run ends. Set
+`build_cache = "fresh"` under `[rust]` in `mutie.toml` to give every mutation empty
+build directories instead. Saved
 settings and text summaries identify the mode; focused reruns use the current
 mode. On the six-mutation Mutie sample, warm compilation took 22–46 seconds
 versus 66–73 seconds for the same mutations with fresh artifacts. Whole-run

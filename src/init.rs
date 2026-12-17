@@ -189,7 +189,7 @@ fn render(lang: Lang, python: Option<&Path>) -> Result<String> {
     text.push_str(&toml::to_string(&table)?);
     text.push_str("# path = \".\" # relative to this file\n# enabled = false # temporarily disable this language\n# include = [\"src/**\"]\n# exclude = []\n# operators = [] # all supported operators\n");
     if lang == Lang::Rust {
-        text.push_str("# packages = [] # all workspace members; tests always cover the full workspace\n# build_cache = \"fresh\" # or \"worker\"\n");
+        text.push_str("# packages = [] # all workspace members; tests always cover the full workspace\n# build_cache = \"worker\" # or \"fresh\" to rebuild dependencies for every mutation\n");
     }
     Ok(text)
 }

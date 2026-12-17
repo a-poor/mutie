@@ -323,7 +323,10 @@ Split implementation goals by language/runner when acceptance becomes too large.
    path dependencies outside a workspace remain rejected.
    Cargo 1.100 moved captured build-script directives from `output` to
    `run/stdout`, which broke every project build script on current stable; both
-   layouts are now read. CI still pins 1.99.1 and does not cover 1.100.
+   layouts are now read, and CI pins 1.100.1.
+   Everyday feedback follow-up: `--since REVISION` mutates only lines changed since
+   a branch point in every language, and worker-local Cargo dependency reuse is the
+   default. [Usage](docs/usage.md#changed-lines) has the selection rules.
    Other runner/configuration gaps and broader project/platform evidence remain open.
 8. [ ] **Public release qualification and documentation.** Automate a documented
    macOS/Linux test matrix including real adapters and supported versions; verify
@@ -905,7 +908,7 @@ it does not imply general Cargo/workspace support.
   racing forks and explicitly release report locks before closing their owning
   descriptors. The isolated EOF regression passes 100/100 runs; all 198 default
   tests pass. See `benchmarks/process-reliability.md` for evidence and validation
-  limits. Keep cache reuse opt-in.
+  limits. Cache reuse became the default in December 2026.
 - [x] Stabilize nested parallel Mutie self-testing before accepting new runtime
   or finding-quality evidence. The reliability follow-up passes 198 default
   tests; all 16 Rust workflows pass either in the suite or focused rechecks, but

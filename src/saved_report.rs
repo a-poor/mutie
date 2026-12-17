@@ -679,6 +679,9 @@ impl SavedReport {
         text.push_str(&format!("{}\n", self.run.policy));
         text.push_str(&self.run.score.details());
         text.push_str(&format!("{}\n", self.run.score_policy));
+        if let Some(changes) = &self.run.effective_config.since {
+            text.push_str(&format!("Mutation selection: {}\n", changes.description()));
+        }
         if self.run.effective_config.lang == crate::cli::Lang::Python {
             text.push_str("Runner: CPython 3.14.7 / pytest 9.0.2\nFull suite; serial; pristine test inventory; owned workspaces\n");
         } else if self.run.effective_config.lang == crate::cli::Lang::Bun {

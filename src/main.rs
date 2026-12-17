@@ -2,6 +2,7 @@ mod browser;
 mod bun;
 mod cancellation;
 mod capture;
+mod changes;
 mod cli;
 mod command;
 mod config;
@@ -62,8 +63,13 @@ async fn main() -> Result<ExitCode> {
         .with_context(|| format!("opening working directory {}", cli.path.display()))?;
     // Run/check/list/rerun share configuration and runner selection.
     let command = match command {
-        cli::Command::Run(args) => {
-            return run(RunConfig::resolve(cli::Invocation::run(args))?).await;
+        cli::Command::Run {
+            run: args,
+            selection,
+        } => {
+            let mut invocation = cli::Invocation::run(args);
+            invocation.since = selection.since;
+            return run(RunConfig::resolve(invocation)?).await;
         }
         cli::Command::Rerun(args) => {
             let mut invocation = cli::Invocation::run(args.run);
@@ -79,10 +85,11 @@ async fn main() -> Result<ExitCode> {
             invocation.json = args.json;
             return run(RunConfig::resolve(invocation)?).await;
         }
-        cli::Command::List(args) => {
-            let mut invocation = cli::Invocation::project(args.project);
+        cli::Command::List { preview, selection } => {
+            let mut invocation = cli::Invocation::project(preview.project);
             invocation.list = true;
-            invocation.json = args.json;
+            invocation.json = preview.json;
+            invocation.since = selection.since;
             let config = RunConfig::resolve(invocation)?;
             if matches!(config.lang, Lang::Go | Lang::Rust | Lang::Node) {
                 return run(config).await;
@@ -90,40 +97,9 @@ async fn main() -> Result<ExitCode> {
             let cancellation = Cancellation::default();
             let _signals = cancellation.listen()?;
             match config.lang {
-                Lang::Python => {
-                    python::list(
-                        &config.module_root,
-                        config
-                            .python
-                            .as_deref()
-                            .context("missing Python launcher")?,
-                        &config.include,
-                        &config.exclude,
-                        &config.operators,
-                        config.json,
-                        &cancellation,
-                    )
-                    .await?
-                }
-                Lang::Bun => bun::list(
-                    &config.module_root,
-                    &config.include,
-                    &config.exclude,
-                    &config.operators,
-                    config.json,
-                    &cancellation,
-                )?,
-                Lang::Vitest => {
-                    vitest::list(
-                        &config.module_root,
-                        &config.include,
-                        &config.exclude,
-                        &config.operators,
-                        config.json,
-                        &cancellation,
-                    )
-                    .await?
-                }
+                Lang::Python => python::list(&config, &cancellation).await?,
+                Lang::Bun => bun::list(&config, &cancellation)?,
+                Lang::Vitest => vitest::list(&config, &cancellation).await?,
                 _ => unreachable!("shared discovery was dispatched above"),
             }
             return Ok(ExitCode::SUCCESS);
@@ -321,6 +297,29 @@ async fn execute(
     cancellation: &Cancellation,
 ) -> Result<()> {
     coordinator.started(config)?;
+    if let Some(changes) = &config.since
+        && changes.is_empty()
+        && !config.list
+    {
+        // Nothing can be selected, so do not spend a baseline on documentation-only
+        // changes. The completed report still records the empty selection.
+        coordinator.line(format!(
+            "No source {}; tests were not run.",
+            changes.description()
+        ));
+        coordinator.emit(RunEvent::Phase(Phase::Inventory), cancellation)?;
+        return coordinator.emit(
+            RunEvent::Plan(&RunPlan {
+                mutations: &[],
+                test_packages: &[],
+                workers: 0,
+                timeout: Duration::from_secs(config.timeout.map_or(0, |limit| limit.get())),
+                rerun: None,
+                dismissals: &Default::default(),
+            }),
+            cancellation,
+        );
+    }
     let root = &config.module_root;
     let baseline_limit = Duration::from_secs(config.baseline_timeout.get());
     let mut rust_project = (config.lang == Lang::Rust)
@@ -788,15 +787,16 @@ async fn execute(
             ));
             (selected, Some(provenance))
         }
-        None => (
-            mutations
-                .into_iter()
-                .filter(|m| config.operators.is_empty() || config.operators.contains(&m.operator))
-                .collect(),
-            None,
-        ),
+        None => (config.select(mutations)?, None),
     };
-    coordinator.line(format!("Found {} mutations", mutations.len()));
+    coordinator.line(match &config.since {
+        Some(changes) => format!(
+            "Found {} mutations on {}",
+            mutations.len(),
+            changes.description()
+        ),
+        None => format!("Found {} mutations", mutations.len()),
+    });
     if mutations.is_empty() {
         coordinator.line(match &rerun {
             Some(provenance) => format!(

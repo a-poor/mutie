@@ -66,7 +66,14 @@ mutie report .mutie/RUN
 mutie rerun .mutie/RUN --missed
 ```
 
-Start with a small source selection on larger projects. For example:
+On a branch, mutate only the lines you've changed since it left `main`, including
+uncommitted work:
+
+```sh
+mutie run --since main
+```
+
+For a wider look at a larger project, start with a small source selection:
 
 ```toml
 # mutie.toml
@@ -75,7 +82,7 @@ include = ["src/score.rs"]
 operators = ["comparison_boundary"]
 ```
 
-Source filters choose where to mutate; they don't narrow the test suite. Runs can
+`--since` and source filters choose where to mutate; they don't narrow the test suite. Runs can
 be expensive because the full suite runs for each mutation by default. See
 [configuration and CI options](docs/usage.md) and [reports and review](docs/reports.md).
 

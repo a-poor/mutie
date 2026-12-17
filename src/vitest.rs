@@ -13,22 +13,16 @@ use crate::{cancellation::Cancellation, mutation::Scope, process};
 use anyhow::{Context, Result, ensure};
 use std::{num::NonZeroUsize, path::Path, time::Duration};
 
-pub async fn list(
-    root: &Path,
-    include: &[String],
-    exclude: &[String],
-    operators: &[crate::mutation::Operator],
-    json: bool,
-    cancellation: &Cancellation,
-) -> Result<()> {
-    let project = project::Project::load(root, cancellation)?;
+pub async fn list(config: &crate::config::RunConfig, cancellation: &Cancellation) -> Result<()> {
+    let project = project::Project::load(&config.module_root, cancellation)?;
     let node = resolve_node(&project.root, cancellation).await?;
-    let mut found =
-        discovery::discover(&project.root, &Scope::new(include, exclude)?, cancellation)?;
-    found
-        .mutations
-        .retain(|m| operators.is_empty() || operators.contains(&m.operator));
-    if json {
+    let mut found = discovery::discover(
+        &project.root,
+        &Scope::new(&config.include, &config.exclude)?,
+        cancellation,
+    )?;
+    found.mutations = config.select(found.mutations)?;
+    if config.json {
         println!(
             "{}",
             serde_json::json!({"kind":"discovery", "language":"vitest", "mutations":
