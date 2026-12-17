@@ -94,8 +94,10 @@ all workspace members. Worker caches clean every local package to prevent stale
 internal-dependency results. Root/member manifests, lockfile, selection and toolchain
 bind focused reruns. [Workspace acceptance](benchmarks/rust-workspaces.md) supersedes
 historical workspace exclusions below. The subsequent build-script slice also
-supersedes historical project-build-script exclusions. Proc macros, external paths
-and custom dev/test profiles remain outside the supported scope.
+supersedes historical project-build-script exclusions. Git dependencies, dev/test profiles,
+multiple binaries and a root toolchain file are also accepted: the lockfile and
+manifest fingerprints and recorded tool versions already bind them to reruns.
+Proc macros and external paths remain outside the supported scope.
 
 Linux CI explicitly opts into native runner workflows on pinned toolchains,
 with separate Go, Rust, Node, Bun, Vitest and Python jobs. Installed Vitest/Python
@@ -393,7 +395,7 @@ diagnostics need not be identical. Current timeouts, workers, filters, limits,
 and policies apply. Browser exports explicitly select Rust without executing it.
 
 Project/ancestor Cargo configuration, compiler wrappers, custom rustflags/cfg,
-toolchain override files and externally redirected sources receive explicit validation;
+toolchain files outside the project root and externally redirected sources receive explicit validation;
 unsupported semantic overrides must fail with an explanation rather than be
 silently discarded or read differently after copying. The audited projects do
 not require these overrides. Artifact-location settings are overridden to owned
@@ -469,10 +471,10 @@ The first implementation step replaces the saved single-binary fields with a
 sorted production-target inventory: kind, name, source and edition. Readers
 normalize legacy binary identities; reports missing manifest/toolchain evidence
 remain inspectable but cannot rerun. Mixed identity formats, malformed paths,
-empty inventories and duplicate target kinds are rejected. Reruns compare the
+empty inventories, duplicate libraries and duplicate binary names are rejected. Reruns compare the
 complete target inventory, and current binary metadata must match its selected
 identity and crate type. Manifest/metadata validation now accepts ordinary libraries
-alone or alongside one binary, including explicit names/paths and `lib`/`rlib`
+alone or alongside binaries, including explicit names/paths and `lib`/`rlib`
 outputs. Discovery traverses all production roots and deduplicates shared source
 mutations in stable file/range order. A shared file used both as a crate root and
 a module is traversed in both module-resolution contexts. Standard harnesses

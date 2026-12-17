@@ -186,10 +186,6 @@ fn local_dependencies(
                     } else {
                         original
                     };
-                    ensure!(
-                        dependency.get("git").is_none(),
-                        "git dependencies require separate support"
-                    );
                     if let Some(path) = dependency.get("path") {
                         let path = path.as_str().context("dependency path must be a string")?;
                         ensure!(

@@ -134,11 +134,19 @@ pub struct ProductionTarget {
 
 pub(super) fn validate_targets(targets: &[ProductionTarget]) -> Result<()> {
     ensure!(!targets.is_empty(), "Rust target inventory is empty");
-    let mut kinds = BTreeSet::new();
+    ensure!(
+        targets
+            .iter()
+            .filter(|target| target.kind == TargetKind::Lib)
+            .count()
+            <= 1,
+        "duplicate Rust library target"
+    );
+    let mut binaries = BTreeSet::new();
     for target in targets {
         ensure!(
-            kinds.insert(&target.kind),
-            "duplicate Rust production target kind"
+            target.kind == TargetKind::Lib || binaries.insert(&target.name),
+            "duplicate Rust binary target"
         );
         ensure!(!target.name.is_empty(), "Rust target name is empty");
         ensure!(
@@ -381,11 +389,19 @@ impl Project {
         let mut configs = BTreeSet::new();
         let mut inactive_target_flags = BTreeMap::<String, Vec<String>>::new();
         for ancestor in root.ancestors() {
-            ensure!(
-                !ancestor.join("rust-toolchain").exists()
-                    && !ancestor.join("rust-toolchain.toml").exists(),
-                "Rust toolchain override files are not supported yet"
-            );
+            for name in ["rust-toolchain", "rust-toolchain.toml"] {
+                let path = ancestor.join(name);
+                if path.exists() {
+                    // Cargo runs from the copied project root, so only its own
+                    // override is selected there; rustc/cargo versions are recorded.
+                    ensure!(
+                        ancestor == lock_root,
+                        "Rust toolchain file outside the project root would not apply to isolated copies: {}",
+                        path.display()
+                    );
+                    validate_toolchain_file(&path)?;
+                }
+            }
             configs.insert(ancestor.join(".cargo/config"));
             configs.insert(ancestor.join(".cargo/config.toml"));
         }
@@ -400,7 +416,8 @@ impl Project {
             let config = read_manifest(&path)?;
             for (key, value) in config.as_table().context("invalid Cargo config")? {
                 match key.as_str() {
-                    "net" | "term" => {}
+                    // Aliases cannot shadow the built-in commands Mutie invokes.
+                    "net" | "term" | "alias" => {}
                     "target" => {
                         for (triple, options) in
                             value.as_table().context("invalid Cargo target config")?
@@ -611,7 +628,7 @@ pub(super) fn validate_package_metadata(
         }
         ensure!(
             kind.len() == 1 && matches!(kind[0].as_str(), Some("bin" | "test" | "lib" | "rlib")),
-            "only ordinary libraries, one binary and integration tests are supported Rust targets"
+            "only ordinary libraries, binaries and integration tests are supported Rust targets"
         );
         ensure!(target["test"] == true, "Rust targets must enable tests");
         let path = inside(
@@ -836,29 +853,51 @@ pub(super) fn validate_profiles(manifest: &toml::Value) -> Result<()> {
         let profiles = profiles
             .as_table()
             .context("Cargo profiles must be tables")?;
-        ensure!(
-            !profiles.contains_key("dev") && !profiles.contains_key("test"),
-            "custom Cargo dev/test profiles are not supported yet"
-        );
+        // Dev/test settings apply equally to the baseline and every mutation, and
+        // the manifest fingerprint binds them to saved runs.
         for name in profiles.keys() {
             let mut next = name.as_str();
             let mut visited = BTreeSet::new();
-            while !matches!(next, "release" | "bench") {
+            while !matches!(next, "dev" | "test" | "release" | "bench") {
                 ensure!(visited.insert(next), "cyclic Cargo profile inheritance");
                 next = profiles
                     .get(next)
                     .and_then(|p| p.get("inherits"))
                     .and_then(toml::Value::as_str)
-                    .context(
-                        "custom Cargo profiles must inherit an inactive release/bench profile",
-                    )?;
-                ensure!(
-                    !matches!(next, "dev" | "test"),
-                    "custom Cargo profiles must inherit an inactive release/bench profile"
-                );
+                    .context("custom Cargo profiles must inherit a built-in profile")?;
             }
         }
     }
+    Ok(())
+}
+
+fn validate_toolchain_file(path: &Path) -> Result<()> {
+    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let custom = match toml::from_str::<toml::Value>(&text) {
+        Ok(value) => value
+            .get("toolchain")
+            .and_then(toml::Value::as_table)
+            .with_context(|| format!("{} requires a [toolchain] table", path.display()))?
+            .contains_key("path"),
+        // The legacy file is a bare channel name; a path selects a local toolchain.
+        Err(error) => {
+            let channel = text.trim();
+            ensure!(
+                path.file_name()
+                    .is_some_and(|name| name == "rust-toolchain")
+                    && !channel.is_empty()
+                    && !channel.contains(char::is_whitespace),
+                "parsing {}: {error}",
+                path.display()
+            );
+            channel.contains(['/', '\\'])
+        }
+    };
+    ensure!(
+        !custom,
+        "custom toolchain paths are not supported: {}",
+        path.display()
+    );
     Ok(())
 }
 
@@ -874,11 +913,10 @@ fn validate_dependencies(value: &toml::Value) -> Result<()> {
                     .context("invalid Cargo dependency table")?
                     .values()
                 {
+                    // Git revisions are pinned by the fingerprinted lockfile and --locked.
                     ensure!(
-                        dependency.get("path").is_none()
-                            && dependency.get("git").is_none()
-                            && dependency.get("workspace").is_none(),
-                        "Rust local, git, and inherited dependencies are not supported yet"
+                        dependency.get("path").is_none() && dependency.get("workspace").is_none(),
+                        "Rust local and inherited dependencies require a workspace"
                     );
                 }
             } else if key == "target" {
@@ -942,7 +980,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inactive_profile_chains_do_not_enable_custom_test_profiles() -> Result<()> {
+    fn profiles_accept_dev_and_test_settings_but_require_a_built_in_ancestor() -> Result<()> {
         validate_profiles(&toml::from_str(
             "[profile.release]\ndebug=1\n[profile.release-lto]\ninherits='release'\nlto='fat'\n[profile.deb]\ninherits='release-lto'\n",
         )?)?;
@@ -950,6 +988,10 @@ mod tests {
             "[profile.test]\nopt-level=1",
             "[profile.dev.package.sha2]\nopt-level=3",
             "[profile.fast]\ninherits='dev'",
+        ] {
+            validate_profiles(&toml::from_str(text)?)?;
+        }
+        for text in [
             "[profile.fast]\ninherits='missing'",
             "[profile.a]\ninherits='b'\n[profile.b]\ninherits='a'",
             "[profile.a]\nopt-level=3",
@@ -1248,13 +1290,8 @@ mod tests {
                 "[target.'cfg(unix)'.dependencies]\nother = { path = 'other' }",
                 "dependencies",
             ),
-            (
-                "[dependencies]\nother = { git = 'https://example.invalid/other' }",
-                "dependencies",
-            ),
             ("[patch.crates-io]\nother = { path = 'other' }", "overrides"),
             ("[[test]]\nname = 'custom'\nharness = false", "harness"),
-            ("[profile.test]\nopt-level = 1", "profiles"),
         ] {
             let temp = fixture(extra)?;
             let error = Project::load(temp.path())
@@ -1267,6 +1304,77 @@ mod tests {
         assert_eq!(project.scope.package, "sample");
         assert_eq!(project.scope.targets[0].source, Path::new("src/main.rs"));
         assert!(project.excluded.contains(&temp.path().join("target")));
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_git_dependencies_active_profiles_and_aliases_with_bound_identity() -> Result<()> {
+        let plain = Project::load(fixture("")?.path())?.scope;
+        for extra in [
+            "[dependencies]\nother = { git = 'https://example.invalid/other', rev = 'abc' }",
+            "[target.'cfg(unix)'.dev-dependencies]\nother = { git = 'https://example.invalid/o' }",
+            "[profile.dev]\ndebug = 1\n[profile.dev.package.other]\ndebug-assertions = false",
+        ] {
+            let temp = fixture(extra)?;
+            let scope = Project::load(temp.path())?.scope;
+            assert_ne!(
+                scope.manifest_fingerprint, plain.manifest_fingerprint,
+                "{extra}"
+            );
+        }
+        let temp = fixture("")?;
+        fs::create_dir(temp.path().join(".cargo"))?;
+        let config = temp.path().join(".cargo/config.toml");
+        fs::write(&config, "[alias]\nxtask = 'run --package xtask --'")?;
+        Project::load(temp.path())?;
+        // Profiles in Cargo configuration stay outside the manifest fingerprint.
+        fs::write(&config, "[profile.dev]\nopt-level = 1")?;
+        assert!(Project::load(temp.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn toolchain_files_must_apply_unchanged_inside_isolated_copies() -> Result<()> {
+        let temp = fixture("")?;
+        let root = temp.path();
+        for (name, text, accepted) in [
+            (
+                "rust-toolchain.toml",
+                "[toolchain]\nchannel = '1.99.1'\ncomponents = ['clippy']",
+                true,
+            ),
+            ("rust-toolchain", "[toolchain]\nchannel = 'stable'", true),
+            ("rust-toolchain", "stable\n", true),
+            ("rust-toolchain.toml", "stable", false),
+            (
+                "rust-toolchain.toml",
+                "[toolchain]\npath = '../local'",
+                false,
+            ),
+            ("rust-toolchain", "/opt/rust\n", false),
+            ("rust-toolchain", "", false),
+        ] {
+            let path = root.join(name);
+            fs::write(&path, text)?;
+            assert_eq!(Project::load(root).is_ok(), accepted, "{name}: {text}");
+            fs::remove_file(path)?;
+        }
+        // An enclosing override selects the original toolchain but not the copy's.
+        let child = root.join("child");
+        fs::create_dir_all(child.join("src"))?;
+        fs::write(child.join("src/main.rs"), "fn main() {}")?;
+        for name in ["Cargo.toml", "Cargo.lock"] {
+            fs::copy(root.join(name), child.join(name))?;
+        }
+        Project::load(&child)?;
+        fs::write(
+            root.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = 'stable'",
+        )?;
+        let error = Project::load(&child)
+            .err()
+            .context("accepted outer override")?;
+        assert!(error.to_string().contains("outside the project root"));
         Ok(())
     }
 
@@ -1296,7 +1404,16 @@ mod tests {
         assert_eq!(Project::load(root)?.scope.targets[0].kind, TargetKind::Bin);
         fs::create_dir(root.join("src/bin"))?;
         fs::write(root.join("src/bin/extra.rs"), "fn main() {}")?;
-        assert!(Project::load(root).is_err());
+        let several = Project::load(root)?.scope;
+        assert_eq!(
+            several.entries(),
+            [
+                PathBuf::from("src/bin/extra.rs"),
+                PathBuf::from("src/main.rs")
+            ]
+        );
+        let restored: ExecutionScope = serde_json::from_value(serde_json::to_value(&several)?)?;
+        assert_eq!(restored, several);
         fs::remove_file(root.join("src/main.rs"))?;
         assert_eq!(Project::load(root)?.scope.targets[0].name, "extra");
         Ok(())

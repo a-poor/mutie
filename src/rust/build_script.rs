@@ -230,6 +230,16 @@ fn normalize(value: &str, root: &Path, artifacts: &Path, out: &Path) -> String {
         .replace(root.to_string_lossy().as_ref(), "$SOURCE")
 }
 
+/// Captured directives sit beside `OUT_DIR`; Cargo 1.100 moved them into `run/`.
+fn directives_file(out: &Path) -> Result<PathBuf> {
+    let unit = out.parent().context("missing build output parent")?;
+    ["output", "run/stdout"]
+        .iter()
+        .map(|name| unit.join(name))
+        .find(|path| path.is_file())
+        .context("unrecognized Cargo build-script output layout")
+}
+
 pub fn outputs(
     stdout: &Capture,
     root: &Path,
@@ -304,10 +314,7 @@ pub fn outputs(
                 Err(_) => hash(&bytes),
             };
         }
-        let output = out
-            .parent()
-            .context("missing build output parent")?
-            .join("output");
+        let output = directives_file(&out)?;
         ensure!(
             output
                 .canonicalize()?
@@ -408,6 +415,20 @@ mod tests {
         }
         assert!(validate(&[script.clone(), script], None, None).is_err());
         assert!(validate(&[], None, Some(&outputs)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn directives_are_located_in_both_cargo_layouts_and_required() -> Result<()> {
+        for name in ["output", "run/stdout"] {
+            let temp = tempfile::tempdir()?;
+            let out = temp.path().join("out");
+            fs::create_dir_all(&out)?;
+            assert!(directives_file(&out).is_err());
+            fs::create_dir_all(temp.path().join(name).parent().unwrap())?;
+            fs::write(temp.path().join(name), "cargo::rustc-cfg=x")?;
+            assert_eq!(directives_file(&out)?, temp.path().join(name));
+        }
         Ok(())
     }
 

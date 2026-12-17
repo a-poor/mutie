@@ -107,9 +107,9 @@ matrix remain release-qualification gaps.
 
 **Level: Validated within the ordinary package/workspace scope.**
 
-- Project/test scope: ordinary packages and workspaces, each member with a binary,
-  library, or library plus one binary; root lockfile, registry/internal path
-  dependencies, inherited metadata, default features and unit/integration tests.
+- Project/test scope: ordinary packages and workspaces, each member with a library,
+  one or more binaries, or both; root lockfile, registry/git/internal path
+  dependencies, manifest profiles, a root toolchain file, inherited metadata, default features and unit/integration tests.
   Executes `cargo test --locked --tests --no-fail-fast`, adding `--workspace` for
   workspaces. Member selection narrows mutations, not tests. No affected-test selection.
 - Mutation coverage: `boolean_flip`, `comparison_invert`, `comparison_boundary`,
@@ -152,8 +152,7 @@ matrix remain release-qualification gaps.
   393 seconds; this is not a universal Rust performance estimate.
   Real-Cargo workflows are opt-in in `tests/rust_workflow.rs`.
 - Limits: no proc macros or library crate types other than `lib`/`rlib`,
-  multiple binaries per package, nested workspaces, external path/git dependencies,
-  custom dev/test profiles or harnesses,
+  nested workspaces, external path dependencies, custom harnesses,
   feature selection or cross-compilation. Doctests and ignored tests are outside
   the execution scope. Validation is on macOS; Unix scope is not a claim of equal
   platform evidence. Full-suite feedback time remains a practical constraint.

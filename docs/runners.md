@@ -340,8 +340,8 @@ mutie rerun /path/to/saved/run --missed
 
 ## Rust support
 
-Rust supports ordinary packages and workspaces whose members have a binary,
-a library, or a library plus one binary, with a usable root `Cargo.lock`, default
+Rust supports ordinary packages and workspaces whose members have a library,
+one or more binaries, or both, with a usable root `Cargo.lock`, default
 features, and standard unit/integration tests on Unix. The ordinary-library scope is validated through
 fixtures and [Marathon findings and focused reruns](../benchmarks/rust-library-marathon.md);
 Mutie remains the binary-only real-project control.
@@ -464,19 +464,23 @@ Test-only code, `cfg`/`cfg_attr` subtrees (including active platform code),
 macro tokens/expansions, generated files, constants/type-level code and array repeat lengths are
 excluded. The run prints and saves discovery exclusions. Libraries use ordinary
 `lib` or `rlib` crate types; doctests and ignored tests are not run. Proc-macro
-packages, other library crate types, multiple binaries per package, nested workspaces,
-external path/git dependencies, custom dev/test profiles
-or harnesses, feature selection, and custom
-compiler/runner settings are outside this scope. Release/bench-only profiles,
-including custom inheritance chains ending at those profiles, and
-non-test examples/benchmarks are retained; they do not expand the test scope.
-Artifact-location, network and terminal Cargo config sections are accepted.
+packages, other library crate types, nested workspaces, path dependencies outside
+the project, custom harnesses, feature selection, and custom
+compiler/runner settings are outside this scope. Manifest profiles are used as
+written: dev/test settings apply to the baseline and every mutation, and the saved
+manifest fingerprint binds them to reruns. Git dependencies use the revisions in
+`Cargo.lock`; Cargo may need network access to fetch them the first time. Non-test
+examples/benchmarks are retained; they do not expand the test scope.
+Artifact-location, network, terminal and alias Cargo config sections are accepted.
+A module that Mutie's Rust grammar cannot parse is skipped, along with its child
+modules, and listed as a discovery exclusion. An unparseable crate root is an error.
 Explicit target-triple `rustflags` arrays are also accepted when the actual
 `rustc` host differs; active target flags and `cfg(...)` target settings remain
 unsupported. In-project artifact
-directories must be under `target/`. Toolchain override files are rejected;
-an inherited `RUSTUP_TOOLCHAIN` selection is preserved and actual tool versions
-are recorded. See [the original binary contract](../DESIGN.md#initial-rust-support-contract)
+directories must be under `target/`. A `rust-toolchain.toml` (or `rust-toolchain`)
+in the project root is honored. Files elsewhere and custom toolchain paths are
+rejected because isolated copies would not select them in the same way. An inherited
+`RUSTUP_TOOLCHAIN` still takes precedence, and actual tool versions are recorded. See [the original binary contract](../DESIGN.md#initial-rust-support-contract)
 and [library scope](../benchmarks/rust-library-scope.md) for detail.
 
 Ordinary project build scripts run inside the owned copy and write generated

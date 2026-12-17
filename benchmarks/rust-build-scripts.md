@@ -6,6 +6,10 @@ custom release profiles, and explicit inactive target flags. It follows the
 and native controls remain historical evidence. No package, report-schema or
 operator-catalog version changes were made.
 
+> Later changes: dev/test profiles are now accepted, and captured directives are
+> read from both the original `output` file and Cargo 1.100's `run/stdout`. The
+> evidence below was recorded before either change.
+
 ## Execution and identity contract
 
 - `build.rs`, an explicit in-package `package.build` path, `build=true` and
