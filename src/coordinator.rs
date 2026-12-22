@@ -66,6 +66,8 @@ pub enum RunEvent<'a> {
         result: &'a MutationResult,
     },
     Progress(WorkerProgress),
+    /// IDs the time limit left unstarted, reported once when the workers are done.
+    NotChecked(&'a [usize]),
     Workspace {
         kind: WorkspaceKind,
         measurement: &'a WorkspaceMeasurement,
@@ -214,6 +216,7 @@ impl RunState {
                     self.recent.pop_front();
                 }
             }
+            RunEvent::NotChecked(ids) => self.summary.not_checked += ids.len(),
         }
     }
 
@@ -352,6 +355,7 @@ impl Coordinator {
                 RunEvent::Plan(plan) => report.plan(plan, cancellation)?,
                 RunEvent::Started { id, worker, .. } => report.started(*id, *worker)?,
                 RunEvent::Finished { result, .. } => report.record(result)?,
+                RunEvent::NotChecked(ids) => report.not_checked(ids)?,
                 RunEvent::Progress(_) => {} // Transient phases never change persisted outcomes.
                 // Include metrics in the next normal checkpoint without extra report writes.
                 RunEvent::Workspace { .. } => {
@@ -411,6 +415,13 @@ impl Coordinator {
                         event["output"] = crate::command::text(output)?.into();
                     }
                     stream.emit(event)?;
+                }
+                RunEvent::NotChecked(ids) => {
+                    for id in *ids {
+                        stream.emit(json!({"event":"mutation_finished", "id":id, "worker":null,
+                            "state":ExecutionState::NotChecked, "outcome":null, "error":null,
+                            "duration_seconds":null}))?;
+                    }
                 }
                 _ => {}
             }
@@ -473,6 +484,11 @@ impl Coordinator {
                         }
                     }
                 }
+                RunEvent::NotChecked(ids) => self.line(format!(
+                    "Time limit reached: {} of {} mutations not checked",
+                    ids.len(),
+                    self.state.total.unwrap_or(0)
+                )),
                 _ => {}
             }
         }
@@ -496,7 +512,9 @@ impl Coordinator {
         self.updates.send_replace(self.state.clone());
         if self.is_json() {
             let event = json!({"event":"summary", "status":self.state.status,
-                "total":self.state.total, "completed":self.state.summary.total(),
+                "total":self.state.total,
+                "completed":self.state.summary.total() - self.state.summary.not_checked,
+                "not_checked":self.state.summary.not_checked,
                 "interrupted":self.state.interrupted, "pending":self.state.pending(),
                 "outcomes":self.state.summary, "score":self.score().filter(|_| self.report_finished),
                 "policy":self.policy().filter(|_| self.report_finished), "score_policy":self.score_policy().filter(|_| self.report_finished),

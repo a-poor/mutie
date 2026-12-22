@@ -43,10 +43,11 @@ enum ResultFilter {
     Error,
     Pending,
     Interrupted,
+    NotChecked,
 }
 
 impl ResultFilter {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::All,
         Self::Missed,
         Self::Killed,
@@ -55,6 +56,7 @@ impl ResultFilter {
         Self::Error,
         Self::Pending,
         Self::Interrupted,
+        Self::NotChecked,
     ];
     fn label(self) -> &'static str {
         match self {
@@ -66,6 +68,7 @@ impl ResultFilter {
             Self::Error => "error",
             Self::Pending => "pending",
             Self::Interrupted => "interrupted",
+            Self::NotChecked => "not checked",
         }
     }
     fn matches(self, execution: &SavedExecution) -> bool {
@@ -78,6 +81,7 @@ impl ResultFilter {
                 Self::Error => execution.outcome == Some(Outcome::Error),
                 Self::Pending => execution.state == ExecutionState::Pending,
                 Self::Interrupted => execution.state == ExecutionState::Interrupted,
+                Self::NotChecked => execution.state == ExecutionState::NotChecked,
                 Self::All => true,
             }
     }
@@ -903,15 +907,7 @@ fn execution_label(execution: &SavedExecution) -> String {
     execution
         .outcome
         .map(|value| value.to_string())
-        .unwrap_or_else(|| {
-            match execution.state {
-                ExecutionState::Pending => "pending",
-                ExecutionState::Interrupted => "interrupted",
-                ExecutionState::Running => "running",
-                ExecutionState::Completed => "completed",
-            }
-            .into()
-        })
+        .unwrap_or_else(|| execution.state.label().into())
 }
 
 fn outcome_style(outcome: Option<Outcome>) -> Style {

@@ -1,6 +1,9 @@
 use std::{
+    fmt,
     num::{NonZeroU64, NonZeroUsize},
     path::PathBuf,
+    str::FromStr,
+    time::Duration,
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -96,8 +99,92 @@ pub struct RunArgs {
     /// Override the timeout per mutation, in seconds
     #[arg(long, value_name = "SECONDS")]
     pub timeout: Option<NonZeroU64>,
+    /// Stop starting mutations once the next would end after this long, such as 10m;
+    /// the rest are reported as not checked
+    #[arg(long, value_name = "DURATION")]
+    pub time_limit: Option<TimeLimit>,
     #[command(flatten)]
     pub presentation: PresentationArgs,
+}
+
+/// Wall time for a whole run: seconds, or a number ending in `s`, `m` or `h`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "RawTimeLimit", into = "u64")]
+pub struct TimeLimit(NonZeroU64);
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawTimeLimit {
+    Seconds(u64),
+    Text(String),
+}
+
+impl TimeLimit {
+    pub fn seconds(self) -> NonZeroU64 {
+        self.0
+    }
+
+    pub fn duration(self) -> Duration {
+        Duration::from_secs(self.0.get())
+    }
+}
+
+impl FromStr for TimeLimit {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let invalid = || {
+            format!(
+                "invalid time limit {text:?}: use seconds or a number ending in s, m or h, such as 90s, 10m or 1h"
+            )
+        };
+        let text = text.trim();
+        let (number, unit) = match text.char_indices().last() {
+            Some((at, 'h')) => (&text[..at], 3600),
+            Some((at, 'm')) => (&text[..at], 60),
+            Some((at, 's')) => (&text[..at], 1),
+            _ => (text, 1),
+        };
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        number
+            .parse::<u64>()
+            .ok()
+            .and_then(|n| n.checked_mul(unit))
+            .and_then(NonZeroU64::new)
+            .map(Self)
+            .ok_or_else(invalid)
+    }
+}
+
+impl TryFrom<RawTimeLimit> for TimeLimit {
+    type Error = String;
+
+    fn try_from(raw: RawTimeLimit) -> Result<Self, Self::Error> {
+        match raw {
+            RawTimeLimit::Seconds(seconds) => NonZeroU64::new(seconds)
+                .map(Self)
+                .ok_or_else(|| "time limit must be positive".to_owned()),
+            RawTimeLimit::Text(text) => text.parse(),
+        }
+    }
+}
+
+impl From<TimeLimit> for u64 {
+    fn from(limit: TimeLimit) -> Self {
+        limit.0.get()
+    }
+}
+
+impl fmt::Display for TimeLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.get() {
+            seconds if seconds % 3600 == 0 => write!(f, "{}h", seconds / 3600),
+            seconds if seconds % 60 == 0 => write!(f, "{}m", seconds / 60),
+            seconds => write!(f, "{seconds}s"),
+        }
+    }
 }
 
 #[derive(Debug, Default, Args)]
@@ -126,6 +213,9 @@ pub struct RerunArgs {
     /// Select only completed missed mutations
     #[arg(long)]
     pub missed: bool,
+    /// Select only mutations a time limit left unchecked
+    #[arg(long, conflicts_with = "missed")]
+    pub unchecked: bool,
     /// Select mutation IDs from the saved run (repeatable or comma-separated)
     #[arg(long, value_delimiter = ',')]
     pub id: Vec<NonZeroUsize>,
@@ -213,6 +303,7 @@ pub struct Invocation {
     pub project: ProjectArgs,
     pub jobs: Option<NonZeroUsize>,
     pub timeout: Option<NonZeroU64>,
+    pub time_limit: Option<TimeLimit>,
     pub presentation: PresentationArgs,
     pub list: bool,
     pub check: bool,
@@ -221,6 +312,7 @@ pub struct Invocation {
     pub since: Option<String>,
     pub rerun: Option<PathBuf>,
     pub missed: bool,
+    pub unchecked: bool,
     pub ids: Vec<NonZeroUsize>,
 }
 impl Invocation {
@@ -229,6 +321,7 @@ impl Invocation {
             project,
             jobs: None,
             timeout: None,
+            time_limit: None,
             presentation: PresentationArgs::default(),
             list: false,
             check: false,
@@ -237,6 +330,7 @@ impl Invocation {
             since: None,
             rerun: None,
             missed: false,
+            unchecked: false,
             ids: Vec::new(),
         }
     }
@@ -244,6 +338,7 @@ impl Invocation {
         Self {
             jobs: args.jobs,
             timeout: args.timeout,
+            time_limit: args.time_limit,
             json: args.presentation.json,
             presentation: args.presentation,
             ..Self::project(args.project)
@@ -430,5 +525,41 @@ mod tests {
                 "{args:?}"
             );
         }
+    }
+
+    #[test]
+    fn time_limits_take_seconds_or_a_unit() {
+        for (text, seconds, shown) in [
+            ("90", 90, "90s"),
+            ("90s", 90, "90s"),
+            (" 10m ", 600, "10m"),
+            ("120s", 120, "2m"),
+            ("1h", 3600, "1h"),
+        ] {
+            let limit: TimeLimit = text.parse().unwrap();
+            assert_eq!(limit.seconds().get(), seconds, "{text}");
+            assert_eq!(limit.to_string(), shown);
+        }
+        for text in [
+            "",
+            "0",
+            "0m",
+            "m",
+            "10x",
+            "-5m",
+            "1.5h",
+            "1h30m",
+            "99999999999999999h",
+        ] {
+            assert!(text.parse::<TimeLimit>().is_err(), "{text:?}");
+        }
+        let parsed: TimeLimit = serde_json::from_str("600").unwrap();
+        assert_eq!(parsed, "10m".parse().unwrap());
+        assert_eq!(
+            serde_json::from_str::<TimeLimit>("\"10m\"").unwrap(),
+            parsed
+        );
+        assert!(serde_json::from_str::<TimeLimit>("0").is_err());
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), "600");
     }
 }

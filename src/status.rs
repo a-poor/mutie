@@ -208,6 +208,12 @@ pub fn print_summary(coordinator: &Coordinator) {
             state.interrupted
         );
     }
+    if coordinator.report_finished && state.summary.not_checked > 0 {
+        println!(
+            "Check the rest later: mutie rerun {} --unchecked",
+            path.display()
+        );
+    }
     if coordinator.report_finished {
         println!("Report saved: {}", path.join("summary.txt").display());
     } else {

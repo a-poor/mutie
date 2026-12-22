@@ -71,6 +71,7 @@ uncommitted work:
 
 ```sh
 mutie run --since main
+mutie run --since main --time-limit 10m   # check what fits in 10 minutes
 ```
 
 For a wider look at a larger project, start with a small source selection:

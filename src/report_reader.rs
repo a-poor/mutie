@@ -579,12 +579,21 @@ impl LoadedReport {
                 matches!(
                     (execution.state, execution.outcome),
                     (ExecutionState::Completed, Some(_))
-                        | (ExecutionState::Pending | ExecutionState::Interrupted, None)
+                        | (
+                            ExecutionState::Pending
+                                | ExecutionState::Interrupted
+                                | ExecutionState::NotChecked,
+                            None
+                        )
                 ),
                 "mutation {id} has an inconsistent execution state/outcome"
             );
             ensure!(
-                run.status != RunStatus::Completed || execution.state == ExecutionState::Completed,
+                run.status != RunStatus::Completed
+                    || matches!(
+                        execution.state,
+                        ExecutionState::Completed | ExecutionState::NotChecked
+                    ),
                 "completed saved run contains unfinished mutation {id}"
             );
             ensure!(
@@ -610,6 +619,7 @@ impl LoadedReport {
                 inventory.complete,
                 executions.values().map(|execution| {
                     (
+                        execution.state,
                         execution.outcome,
                         inventory
                             .dismissals
@@ -874,7 +884,7 @@ pub(crate) fn fixture_with_score() -> tempfile::TempDir {
         report
             .executions
             .iter()
-            .map(|e| (e.outcome, report.dismissal(e.id).is_some())),
+            .map(|e| (e.state, e.outcome, report.dismissal(e.id).is_some())),
     );
     run["score_policy"] = serde_json::to_value(ScorePolicy::evaluate(
         Some("66.67".parse().unwrap()),
@@ -941,7 +951,7 @@ mod tests {
             ScoreScope::AllDiscovered,
             RunStatus::Completed,
             true,
-            [(Some(Outcome::Missed), false)],
+            [(ExecutionState::Completed, Some(Outcome::Missed), false)],
         );
         assert_eq!(expected.percentage, Some(0.0));
         let tolerance = 1e-12_f64;
@@ -992,7 +1002,10 @@ mod tests {
             ScoreScope::AllDiscovered,
             report.run.status,
             report.complete,
-            report.executions.iter().map(|e| (e.outcome, false)),
+            report
+                .executions
+                .iter()
+                .map(|e| (e.state, e.outcome, false)),
         );
         assert_eq!(score.percentage, None);
         update(temp.path(), "run.json", |run| {

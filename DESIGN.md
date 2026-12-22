@@ -525,6 +525,14 @@ listing-only invocation performs discovery without running tests or saving a run
 6. Save completed results as they arrive. Finalize the run after all workers have
    finished or a run-level failure/cancellation has been handled.
 
+An optional time limit counts from the start of the run. A worker starts a mutation
+only if the average time of finished mutations says it will end before the limit; until
+one finishes, any time left is enough. With a limit, checks alternate between files and spread through
+each one (bit-reversed positions), so stopping early still samples the whole change. IDs
+keep inventory order. Unstarted mutations become `not_checked`: a final state, outside
+the score and its denominator, in a run that still completes. A slow mutation can overrun
+the limit; stopping it would waste its build and leave no answer.
+
 The input source tree is never a mutation target. Temporary copies isolate
 repository state, not arbitrary filesystem access or external services used by
 tests. External dependencies, flaky tests, and shared services can still affect

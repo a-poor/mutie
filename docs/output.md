@@ -44,7 +44,7 @@ to stderr. Embedded newlines and terminal controls in string values are escaped.
 | `mutation` | One record per selected mutation: `id`, `file`, `operator`, `source_fingerprint`, `line`, `column`, `byte_start`, `byte_end`, `original`, `replacement`. Reruns also include `source_id` from the source report. |
 | `mutation_started` | `id`, `worker`. A worker has been assigned the mutation. |
 | `mutation_phase` | `id`, `worker`, `phase`: `preparing`, `running`, `building`, or `testing`. Transient progress, not an outcome. |
-| `mutation_finished` | `id`, `worker`, `state`, `outcome`, `duration_seconds`, `error`. Interrupted executions can have a null outcome or duration. |
+| `mutation_finished` | `id`, `worker`, `state`, `outcome`, `duration_seconds`, `error`. Interrupted executions can have a null outcome or duration. Mutations a time limit left unstarted arrive together at the end with state `not_checked` and null worker, outcome and duration. |
 | `summary` | Final status, counts, score, policies, report location, error and exit code; details below. |
 
 Mutation IDs are local to the current run. Parallel workers can finish out of
@@ -64,8 +64,9 @@ The final `summary` record includes:
 
 - `status`: `completed`, `failed`, or `interrupted`.
 - `total`: planned inventory size, or null if discovery did not finish;
-  `completed`, `interrupted`, and `pending` counts.
-- `outcomes`: counts for `killed`, `missed`, `timeout`, `build_failed`, and `errors`.
+  `completed`, `not_checked`, `interrupted`, and `pending` counts.
+- `outcomes`: counts for `killed`, `missed`, `timeout`, `build_failed` and `errors`, plus
+  `not_checked` when a time limit left some (such a run still completes).
 - `score`, `policy`, and `score_policy`: the same structured evaluations as the
   saved report. Failed/interrupted runs do not receive a passing score. These
   fields are null if the report could not be finalized.

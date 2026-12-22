@@ -44,10 +44,10 @@ Both commands accept `--json` and use the same configuration as `run`.
 Bun listing does not launch Bun; Python listing audits without importing project
 code. Other runners may need their language tools for discovery.
 
-`run` and `rerun` accept `--jobs N`, `--timeout SECONDS`, `--plain` or `--json`,
-and `--verbose`. `run` and `list` also accept [`--since REVISION`](#changed-lines).
-`rerun` additionally accepts `--missed`, repeatable/comma-separated
-`--id`, and `--dry-run` to preview its saved selection. Source filters, operators,
+`run` and `rerun` accept `--jobs N`, `--timeout SECONDS`, [`--time-limit DURATION`](#time-limit),
+`--plain` or `--json`, and `--verbose`. `run` and `list` also accept
+[`--since REVISION`](#changed-lines). `rerun` additionally accepts `--missed`, `--unchecked`,
+repeatable/comma-separated `--id`, and `--dry-run` to preview its saved selection. Source filters, operators,
 runner settings, output locations and score policies belong in config.
 
 ### Changed lines
@@ -83,6 +83,23 @@ Scores cover only the selected mutations and are labeled `changed`. `min_score` 
 not evaluated when nothing was selected, so a documentation-only change passes.
 After improving tests, use `mutie rerun RUN --missed`; `--since` sees only the test edits.
 The saved run records the revision and the compared commit.
+
+### Time limit
+
+`--time-limit 10m` (or `time_limit = "10m"` in `mutie.toml`) caps the whole run, including
+the original test run. Mutie starts a mutation only if, at the pace of those finished so
+far, it should end before the limit. The rest are reported as **not checked**:
+
+```sh
+mutie run --since main --time-limit 10m
+mutie rerun .mutie/RUN --unchecked   # check the rest later
+```
+
+Durations are seconds, or a number ending in `s`, `m` or `h`. With a limit, mutations run
+one file at a time in turn, spread from the top to the bottom of each file, so an early stop
+still samples the whole change. A slow mutation can still take the run slightly past the
+limit. The run completes normally: the score covers only the mutations that were checked,
+and the summary says how many weren't. If nothing could be checked, `min_score` fails.
 
 ## Configuration
 
@@ -163,6 +180,7 @@ These can appear at the top level or in a language section:
 | --- | --- |
 | `jobs` | `1`; mutation workers. More can [slow Rust down](runners.md#rust-support). Node, Bun and Python currently require `1`. |
 | `timeout` | Automatic; seconds per mutation. |
+| `time_limit` | Unset; [wall time for the whole run](#time-limit), such as `"10m"`. |
 | `baseline_timeout` | `300`; seconds for baseline and tool discovery. |
 | `include`, `exclude` | Empty arrays; project-relative source globs. Exclusions win. |
 | `operators` | Empty array; all supported operators. An explicit list selects only those operators. |

@@ -33,7 +33,13 @@ mod vitest;
 mod workspace;
 mod workspace_metrics;
 
-use std::{collections::VecDeque, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
@@ -75,6 +81,7 @@ async fn main() -> Result<ExitCode> {
             let mut invocation = cli::Invocation::run(args.run);
             invocation.rerun = Some(args.run_dir);
             invocation.missed = args.missed;
+            invocation.unchecked = args.unchecked;
             invocation.ids = args.id;
             invocation.list = args.dry_run;
             return run(RunConfig::resolve(invocation)?).await;
@@ -883,6 +890,9 @@ async fn execute(
     }
     let timeout = timeout.context("missing mutation timeout")?;
     let jobs = config.jobs.get().min(mutations.len());
+    let deadline = config
+        .time_limit
+        .map(|limit| coordinator.state.started + limit.duration());
     dismissals.select(&mutations);
     coordinator.emit(RunEvent::Phase(Phase::Inventory), cancellation)?;
     coordinator.emit(
@@ -902,8 +912,12 @@ async fn execute(
     }
     coordinator.emit(RunEvent::Phase(Phase::Mutations), cancellation)?;
     coordinator.line(format!(
-        "Running {jobs} worker(s), {:.2}s timeout per mutation",
-        timeout.as_secs_f64()
+        "Running {jobs} worker(s), {:.2}s timeout per mutation{}",
+        timeout.as_secs_f64(),
+        config
+            .time_limit
+            .map(|limit| format!(", {limit} time limit for the run"))
+            .unwrap_or_default()
     ));
     let context = WorkerContext {
         lang: config.lang,
@@ -921,7 +935,15 @@ async fn execute(
         max_capture_bytes: config.max_capture_bytes,
         cancellation: cancellation.clone(),
     };
-    run_workers(context, mutations, jobs, first_worker, coordinator).await
+    run_workers(
+        context,
+        mutations,
+        jobs,
+        first_worker,
+        deadline,
+        coordinator,
+    )
+    .await
 }
 
 #[derive(Clone)]
@@ -1130,11 +1152,65 @@ fn kept_between_runs(lang: Lang, build_cache: cli::RustBuildCache) -> Keep {
     }
 }
 
+/// The order of checks under a time limit: one mutation from each file in turn, and
+/// within a file a spread from top to bottom, so stopping early still samples everything.
+fn spread_order<K: PartialEq>(files: &[K]) -> Vec<usize> {
+    let mut groups: Vec<(&K, Vec<usize>)> = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        match groups.iter_mut().find(|(key, _)| *key == file) {
+            Some((_, indices)) => indices.push(index),
+            None => groups.push((file, vec![index])),
+        }
+    }
+    for (_, indices) in &mut groups {
+        // Bit-reversed positions: first, middle, quarters, eighths and so on.
+        let bits = indices.len().next_power_of_two().trailing_zeros();
+        let spread = |position: usize| match bits {
+            0 => 0,
+            bits => position.reverse_bits() >> (usize::BITS - bits),
+        };
+        let mut positions: Vec<usize> = (0..indices.len()).collect();
+        positions.sort_unstable_by_key(|&position| spread(position));
+        *indices = positions
+            .into_iter()
+            .map(|position| indices[position])
+            .collect();
+    }
+    let mut order = Vec::with_capacity(files.len());
+    for round in 0.. {
+        let before = order.len();
+        order.extend(groups.iter().filter_map(|(_, indices)| indices.get(round)));
+        if order.len() == before {
+            break;
+        }
+    }
+    order
+}
+
+/// Average wall time of finished mutations, to predict whether the next fits in time.
+#[derive(Default)]
+struct Pace {
+    total: Duration,
+    count: u32,
+}
+
+impl Pace {
+    fn add(&mut self, elapsed: Duration) {
+        self.total += elapsed;
+        self.count += 1;
+    }
+
+    fn estimate(&self) -> Duration {
+        self.total.checked_div(self.count).unwrap_or_default()
+    }
+}
+
 async fn run_workers(
     context: WorkerContext,
     mutations: Vec<Mutation>,
     jobs: usize,
     first_worker: (Option<Workspace>, Option<rust::BuildCache>),
+    deadline: Option<Instant>,
     coordinator: &mut Coordinator,
 ) -> Result<()> {
     let mut workers = JoinSet::new();
@@ -1148,17 +1224,38 @@ async fn run_workers(
     let mut candidate_errors = 0usize;
     let mut deferred_error = None;
     let total = mutations.len();
+    // IDs keep inventory order; only the order of checks changes under a time limit.
+    let order: Vec<usize> = if deadline.is_some() {
+        spread_order(&mutations.iter().map(|m| &m.file.path).collect::<Vec<_>>())
+    } else {
+        (0..total).collect()
+    };
+    let mut started_at = HashMap::new();
+    let mut pace = Pace::default();
+    let mut out_of_time = false;
     loop {
-        while failure.is_none() && !context.cancellation.is_cancelled() && next < total {
+        while failure.is_none()
+            && !out_of_time
+            && !context.cancellation.is_cancelled()
+            && next < total
+        {
             let Some((worker, workspace, cache)) = available.pop_front() else {
                 break;
             };
-            let id = next + 1;
+            // Start a mutation only if it should finish before the limit.
+            if deadline.is_some_and(|deadline| Instant::now() + pace.estimate() > deadline) {
+                available.push_front((worker, workspace, cache));
+                out_of_time = true;
+                break;
+            }
+            let index = order[next];
+            let id = index + 1;
+            started_at.insert(id, Instant::now());
             if let Err(error) = coordinator.emit(
                 RunEvent::Started {
                     id,
                     worker,
-                    mutation: &mutations[next],
+                    mutation: &mutations[index],
                 },
                 &context.cancellation,
             ) {
@@ -1171,7 +1268,7 @@ async fn run_workers(
                     context: context.clone(),
                     id,
                     worker,
-                    mutation: mutations[next].clone(),
+                    mutation: mutations[index].clone(),
                     workspace,
                     cache,
                     progress: progress.clone(),
@@ -1204,6 +1301,9 @@ async fn run_workers(
                 preparation,
             }) => {
                 available.push_back((worker, workspace, cache));
+                if let Some(started) = started_at.remove(&result.id) {
+                    pace.add(started.elapsed());
+                }
                 let measured = if let Some((kind, measurement)) = preparation {
                     coordinator.emit(
                         RunEvent::Workspace {
@@ -1259,6 +1359,11 @@ async fn run_workers(
         return Err(error);
     }
     context.cancellation.check()?;
+    if next < total {
+        let mut left: Vec<usize> = order[next..].iter().map(|index| index + 1).collect();
+        left.sort_unstable();
+        coordinator.emit(RunEvent::NotChecked(&left), &context.cancellation)?;
+    }
     ensure!(
         coordinator.state.summary.total() == total,
         "workers did not report every mutation"
@@ -1273,6 +1378,20 @@ async fn run_workers(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spread_order_alternates_files_and_covers_each_file_from_end_to_end() {
+        let files = ["a", "a", "a", "a", "a", "b", "b", "c"];
+        let order = super::spread_order(&files);
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..files.len()).collect::<Vec<_>>());
+        // One from each file first, then a's far half before its neighbours.
+        assert_eq!(order[..3], [0, 5, 7]);
+        assert_eq!(order, [0, 5, 7, 4, 6, 2, 1, 3]);
+        assert_eq!(super::spread_order::<&str>(&[]), Vec::<usize>::new());
+        assert_eq!(super::spread_order(&["x"]), [0]);
+    }
+
     use super::*;
     use std::fs;
 

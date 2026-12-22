@@ -13,6 +13,7 @@ struct Totals {
     pending: usize,
     running: usize,
     interrupted: usize,
+    not_checked: usize,
     seconds: f64,
     timed: usize,
     missing: usize,
@@ -25,6 +26,7 @@ impl Totals {
             ExecutionState::Pending => self.pending += 1,
             ExecutionState::Running => self.running += 1,
             ExecutionState::Interrupted => self.interrupted += 1,
+            ExecutionState::NotChecked => self.not_checked += 1,
             ExecutionState::Completed => {}
         }
         match outcome {
@@ -35,8 +37,8 @@ impl Totals {
             Some(Outcome::Error) => self.outcomes.errors += 1,
             None => {}
         }
-        // Pending mutations have not run, even if an old report has a timing.
-        if state != ExecutionState::Pending {
+        // Pending and unchecked mutations have not run, even if an old report has a timing.
+        if !matches!(state, ExecutionState::Pending | ExecutionState::NotChecked) {
             if let Some(seconds) = seconds.filter(|s| s.is_finite() && *s >= 0.0) {
                 self.seconds += seconds;
                 self.timed += 1;
@@ -81,16 +83,21 @@ pub fn summarize(
     }
     for (operator, totals) in operators {
         text.push_str(&format!(
-            "\n{operator}\n  Planned: {} | Completed: {}\n  Killed: {} | Missed: {} | Timeout: {}\n  Build failed: {} | Error: {}\n  Pending: {} | Running: {} | Interrupted: {}\n  Time: {} ({} recorded, {} missing)\n",
+            "\n{operator}\n  Planned: {} | Completed: {}\n  Killed: {} | Missed: {} | Timeout: {}\n  Build failed: {} | Error: {}\n  Pending: {} | Running: {} | Interrupted: {}{}\n  Time: {} ({} recorded, {} missing)\n",
             totals.planned, totals.outcomes.total(),
             totals.outcomes.killed, totals.outcomes.missed, totals.outcomes.timeout,
             totals.outcomes.build_failed, totals.outcomes.errors,
             totals.pending, totals.running, totals.interrupted,
+            if totals.not_checked > 0 {
+                format!(" | Not checked: {}", totals.not_checked)
+            } else {
+                String::new()
+            },
             totals.time(), totals.timed, totals.missing,
         ));
     }
     text.push_str(
-        "\nTotals use the entire saved run selection.\nFilters, marks and dismissals do not change them.\nTime sums recorded mutation command durations,\nincluding interrupted commands. It excludes baseline,\ndiscovery and workspace work; it may exceed wall time.\nMissing/invalid timings are unknown, not zero.\nPending mutations are not counted as missing timings.\n",
+        "\nTotals use the entire saved run selection.\nFilters, marks and dismissals do not change them.\nTime sums recorded mutation command durations,\nincluding interrupted commands. It excludes baseline,\ndiscovery and workspace work; it may exceed wall time.\nMissing/invalid timings are unknown, not zero.\nPending and unchecked mutations are not counted as missing timings.\n",
     );
     text
 }
@@ -115,6 +122,7 @@ mod tests {
             (BooleanFlip, Pending, None, Some(99.0)),
             (BooleanFlip, Running, None, None),
             (ArithmeticReplace, Pending, None, None),
+            (ArithmeticReplace, NotChecked, None, None),
         ];
         let summary = summarize(true, entries);
         assert_eq!(summary, summarize(true, entries.into_iter().rev()));
@@ -127,6 +135,7 @@ mod tests {
         assert!(summary.contains("Pending: 1 | Running: 1 | Interrupted: 2"));
         assert!(summary.contains("Time: 2.50s (5 recorded, 3 missing)"));
         assert!(summary.contains("Time: not recorded (0 recorded, 0 missing)"));
+        assert!(summary.contains("Pending: 1 | Running: 0 | Interrupted: 0 | Not checked: 1"));
     }
 
     #[test]

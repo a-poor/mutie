@@ -342,6 +342,9 @@ Split implementation goals by language/runner when acceptance becomes too large.
    saved commits in 8 local projects took 11–17% less time on the three slowest and 32–52%
    less on the rest, with the same 84 answers. One worker stays the default: two were
    slower on five of the eight, and unreliable project tests failed more often.
+   Time limit: `--time-limit`/`time_limit` starts a mutation only if it should end in time,
+   alternates files and spreads through each, and reports the rest as not checked in a
+   completed run; `rerun --unchecked` picks them up. Release evals still time full runs.
    Other runner/configuration gaps and broader project/platform evidence remain open.
 8. [ ] **Public release qualification and documentation.** Automate a documented
    macOS/Linux test matrix including real adapters and supported versions; verify

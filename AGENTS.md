@@ -33,7 +33,9 @@ command paths. Project directories are not positional arguments. Runner-specific
 Section presence enables a language, `enabled = false` disables it, and multiple
 enabled languages require `--lang` (one project per invocation). Configured paths
 are relative to the config file; source globs are relative to the selected project.
-Presentation/verbosity are invocation-only: automatic live output, `--plain`, or
+`time_limit`/`--time-limit` caps a run's wall time: a mutation starts only if it should
+end in time, checks alternate files, and the rest become `not_checked` in a completed run,
+outside the score (`rerun --unchecked`). Presentation/verbosity are invocation-only: automatic live output, `--plain`, or
 streaming `--json` for run/rerun. The two flags conflict; `--ui` was removed.
 Source/operator/policy/runner settings are config
 fields; jobs/timeout retain CLI overrides. The one invocation-only source filter is
