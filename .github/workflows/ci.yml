@@ -161,7 +161,8 @@ jobs:
           cargo test --locked --test rust_workflow build_scripts:: -- --ignored --test-threads=1
       - name: Rust worker cache rebuilds changed code
         if: matrix.adapter == 'Rust'
-        run: cargo test --locked --test rust_workflow cache:: -- --ignored --test-threads=1
+        run: |
+          cargo test --locked --test rust_workflow cache:: -- --ignored --test-threads=1
       - name: Rust cancellation and descendant cleanup
         if: matrix.adapter == 'Rust'
         run: cargo test --locked --test rust_workflow rust_mutation_cancellation_preserves_partial_results_and_cleans_processes -- --ignored --exact
