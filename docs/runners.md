@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Go / go test | Go 1.24+ | One module; multiple packages are supported. |
 | Rust / Cargo | Rust/Cargo; see the [validated scope](../SUPPORT.md#rust--cargo) | Ordinary packages and workspaces with standard tests. |
-| JS/TS / Vitest | Node 24.22.0; audited Vitest/Vite pairs below | One ESM package, or the audited TypeScript layout; installed dependencies. |
+| JS/TS / Vitest | Vitest 1.0 or later and the Node your project uses | Projects and monorepos with installed dependencies. |
 | JS/TS / Node | Node 24.22.0 | One ESM package; the composed JavaScript scope below also admits owned dependencies. |
 | JS/TS / Bun | Bun 1.3.11+af24e281e or 1.4.4+38afee6c8 | One package without runtime dependencies. |
 | Python / pytest | CPython 3.14.7, pytest 9.0.2 | One flat or src package; narrowly audited dependencies and fixtures. |
@@ -20,69 +20,58 @@ below for layout, dependency and test-runner restrictions.
 The [real-project compatibility audit](../benchmarks/compatibility-audit.md)
 shows current onboarding and admission results for one new project per runner.
 
-## Vitest and package managers
+## Vitest
 
-Package installation and test-runner selection are separate. Vitest accepts
-`packageManager` selectors `pnpm@11.10.0` or `pnpm@10.33.2` (isolated local store), `npm@11.19.1`
-(lock v3), `yarn@4.18.1` (node-modules/classic), and `bun@1.3.11` (hoisted text
-lock). Audited runner pairs are Vitest 4.1.9 with Vite 8.1.3 or 8.3.4, and
-Vitest 4.1.5 with Vite 8.0.10; both use Node 24.22.0. Install dependencies
-before running Mutie; Mutie does not install packages or execute package-manager
-scripts. Node/Bun tests still use their own pinned runtime regardless of installer.
-PnP, external dependency links, workspaces, Yarn's pnpm linker and Bun's isolated
-linker are outside this acceptance. Vite+ may manage installation, but `vp test`
-uses a different bundled runner and is explicitly unsupported. See the
-[package-manager audit and validation](../benchmarks/package-managers.md).
+Mutie runs your project's own Vitest with your own configuration, in copies of the
+project. Install the project's dependencies first; Mutie never installs anything.
+It needs Vitest 1.0 or later and the Node version your tests already use.
 
-The [UFO extension](../benchmarks/vitest-ufo.md) accepts a TypeScript package
-without `type: module` when it has no `.js`, `.cjs`, `.cts`, JSX or TSX inputs;
-tooling uses explicit `.mjs` files. It also recognizes `vitest run --typecheck`
-and `pnpm lint && vitest run --typecheck` on Vitest 4.1.5 / TypeScript 6.0.3.
-The latter requires `lint = "eslint . && prettier -c src test"`, ESLint 10.2.1,
-eslint-config-unjs 0.6.2, Prettier 3.8.3 and the audited static configuration.
-These commands run directly in the isolated copy; arbitrary shell scripts remain
-unsupported. Lint and type failures are errors, never mutation kills. A mutation
-that violates formatting can therefore stop a run even if it parses correctly.
+### Which tests run
 
-Type tests must use `.test-d.ts` or `.spec-d.ts`. Mutie adds them to an owned
-compiler configuration that preserves the original source checks and compiler
-options. It verifies that the compiler actually includes every selected type test;
-Vitest's passing labels alone are insufficient when `tsconfig.include` omits tests.
-Compiler output has a separate 1 MiB bound, and its build-info cache is always fresh.
-The whole composed command shares one timeout and external output budget.
-Configuration and installed tool bytes remain bound to saved reruns.
+Mutie reads the `test` script in `package.json` and keeps the arguments of its
+`vitest` command. For example, `tsc --noEmit && vitest run unit --config x.ts` becomes
+`vitest run unit --config x.ts`. If the script has no plain `vitest` command, as with
+`turbo run test`, Mutie runs `vitest run`. Each run prints the command it uses.
 
-Configure `[js]` with `runner = "vitest"`, then run `mutie run --plain` against a prepared, pinned ESM
-package to discover supported expression mutations, run the full suite in isolated copies, and save
-scored outcomes. This initial path supports one worker. A static coverage-reporter-only
-Vite/Vitest config is accepted without executing it; coverage remains disabled.
-Plain-JSON NodeNext type-checking configs are accepted only for JavaScript-only
-projects with `allowJs`, `checkJs` and `noEmit` enabled; runtime TypeScript still
-requires ESNext. See the [Hyparquet scope audit](../benchmarks/vitest-javascript-hyparquet.md) and
-[JavaScript findings and stronger-test reruns](../benchmarks/vitest-hyparquet-findings.md).
-The [full Hyparquet inventory review](../benchmarks/vitest-hyparquet-full.md) records
-all 133 attempted candidates, useful test gaps, and remaining errors/limits.
-Vitest resolves Node through PATH once per run, then rechecks the pinned executable
-version/path and project identity before each baseline or mutation command. See
-the [Node reuse validation](../benchmarks/vitest-node-reuse.md).
-Other runner config settings remain unsupported. See
-[config support](../benchmarks/vitest-coverage-config.md). Worker evidence distinguishes body failures from fixture, hook and callback
-failures: successful lifecycle work can accompany a genuine kill, while lifecycle
-and mixed failures are errors. Pending async assertions from setup and post-body
-assertion-count failures remain conservatively rejected.
-Worker evidence requires the audited Vitest runner bytes; expected-failure tests
-(`test.fails`) are unsupported. See the [lifecycle evidence](../benchmarks/vitest-lifecycle-attribution.md). Dismissal review, `fail_on_missed`, and `min_score` config policies are
-available within this scope; see [review/policy validation](../benchmarks/vitest-dismissals.md).
-Use `mutie rerun RUN_DIR --missed` after improving tests;
-`mutie rerun RUN_DIR --id ID` selects individual saved mutations. Reruns require
-unchanged source identity and pinned package/runner/config identity; see
-[rerun validation](../benchmarks/vitest-focused-reruns.md).
+To choose the arguments yourself:
 
-`mutie list` is a read-only preview; configure `include`/`exclude` and
-`operators` under `[js]`. `mutie check` checks the same isolated baseline used
-by a run. Both commands apply `mutie.toml` and do not save reports. See [CLI validation](../benchmarks/vitest-shared-runs.md) and the
-[execution boundary](../benchmarks/vitest-execution.md) for pinned dependencies,
-setup and conservative failure attribution.
+```toml
+[js]
+runner = "vitest"
+args = ["--project", "unit"]
+```
+
+Mutie stops each run at the first failure and turns coverage off. Other steps in the
+`test` script, such as builds, linting and type checks, don't run. If your tests import
+built files instead of source, mutations won't reach them and will all be missed.
+
+### Which files are mutated
+
+Mutie looks at JavaScript and TypeScript files, including JSX and TSX, in the project
+and in every package of a monorepo. A package with a `src` directory is searched
+there; otherwise the whole package is. Tests, declarations, configuration files,
+build output, examples, docs and scripts are skipped. Set `include` to name files
+yourself; it can also reach code outside `src`.
+
+Mutie can't mutate code inside `.vue` or `.svelte` files. A file it can't parse is
+listed as excluded, and the rest of the project still runs.
+
+### What counts as caught
+
+The original code must pass first. After that, a failed run means the mutation was
+caught, whether a test, a setup or cleanup step, an import or an unhandled error
+failed it. A run that crashes without reporting results, or runs no tests, is an
+error and stops Mutie.
+
+Installed packages are copied once per worker and kept between mutations, so a test
+that changes files inside `node_modules` can affect later mutations in that worker.
+
+### Limits
+
+- Run Mutie from the directory whose `node_modules` contains Vitest. In a monorepo,
+  that is usually the root. Links to files outside that directory aren't supported.
+- Yarn Plug'n'Play isn't supported, because it has no `node_modules`.
+- Vite+ (`vp test`) isn't supported.
 
 ## Scoped Node test runner
 
@@ -386,25 +375,27 @@ all workspace members' unit/integration tests with `--workspace`, regardless of
 are workspace-relative. Saved reports and browser commands retain the selection.
 
 Cargo metadata validates the package before the baseline. Mutie compiles tests
-with `cargo test --locked --tests --no-fail-fast --message-format=json --no-run`,
-then runs the same command without `--no-run`. Both phases share one timeout;
-captured diagnostics survive failures, timeout and cancellation. Every build uses
+with `cargo test --locked --tests --message-format=json --no-run`, then runs the same
+command without `--no-run`. Like `cargo test`, it stops at the first failing test
+program. Both phases share one timeout; captured diagnostics survive failures, timeout and cancellation. Every build uses
 owned target/build directories. The input `target/`,
 caller-selected build directories and source files are preserved; the Cargo
 registry/download cache remains available.
 
-The baseline always builds from scratch. Each worker then retains its own dependency
-artifacts for that run, but runs `cargo clean --locked --package PACKAGE` before every mutation's
-compilation (all local packages in a workspace). This forces local binaries, unit tests and integration tests
-to rebuild even when source timestamps move backwards. Caches are never shared
-between workers or runs and are removed when the run ends. Set
+The original is built from scratch. After that Mutie works like someone editing the
+project: it puts back only the files that changed, and Cargo rebuilds what depends on
+them, with incremental compilation as your project configures it. The first worker
+carries on from the original build. Each extra worker builds your dependencies once for
+itself. Build output is never shared between workers or runs and is removed at the end. Set
 `build_cache = "fresh"` under `[rust]` in `mutie.toml` to give every mutation empty
-build directories instead. Saved
-settings and text summaries identify the mode; focused reruns use the current
-mode. On the six-mutation Mutie sample, warm compilation took 22–46 seconds
-versus 66–73 seconds for the same mutations with fresh artifacts. Whole-run
-timing also varied between fresh baselines; see the
-[cache validation record](../benchmarks/rust-build-cache.md) for results and limits.
+build directories instead. Saved settings and text summaries identify the mode; focused
+reruns use the current mode.
+
+One worker is the default, and usually the right choice for Rust. Cargo already uses
+every core, and each extra worker has to build the project again. In eight projects timed
+on an 8-core Mac, two workers took 12–18% less time on the three slowest (over 25 seconds
+per mutation) and more time on the other five, in one case over twice as long. A busier machine also
+makes unreliable tests fail more often, and a failing test counts as catching the mutation.
 
 The [process reliability follow-up](../benchmarks/process-reliability.md) records
 parallel capture and report-lock regressions discovered while testing Mutie
@@ -484,8 +475,7 @@ and [library scope](../benchmarks/rust-library-scope.md) for detail.
 
 Ordinary project build scripts run inside the owned copy and write generated
 files to owned Cargo artifacts. Build scripts and generated code are not mutated.
-Worker caches clean every local package, including its generated outputs, before
-each candidate. Saved identity covers script paths/bytes, snapshot input files,
+Cargo reruns them by its usual rules. Saved identity covers script paths/bytes, snapshot input files,
 ordered Cargo directives, declared inputs/environment and generated output hashes.
 Integration tests under each package's `tests/` can change for a focused rerun;
 the new pristine build must produce the same build identity. Other input-file

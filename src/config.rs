@@ -103,7 +103,8 @@ settings_table!(RustConfig { enabled: bool, path: PathBuf, packages: Vec<String>
 settings_table!(JsConfig {
     enabled: bool,
     path: PathBuf,
-    runner: JsRunner
+    runner: JsRunner,
+    args: Vec<String>
 });
 settings_table!(PythonConfig {
     enabled: bool,
@@ -142,6 +143,9 @@ pub struct RunConfig {
     pub rust_build_cache: RustBuildCache,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rust_packages: Vec<String>,
+    /// Replaces the arguments found in the project's `test` script.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub js_arguments: Option<Vec<String>>,
     pub jobs: NonZeroUsize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continue_on_error: Option<NonZeroUsize>,
@@ -364,7 +368,17 @@ impl RunConfig {
             cli.metadata_only || lang != Lang::Python || python.is_some(),
             "Python requires [python].executable pointing to its pinned virtual-environment launcher"
         );
+        let js_arguments = file
+            .js
+            .as_ref()
+            .and_then(|v| v.args.clone())
+            .filter(|_| selected == Language::Js);
+        ensure!(
+            js_arguments.is_none() || lang == Lang::Vitest,
+            "[js].args is only supported for Vitest"
+        );
         let mut config = Self {
+            js_arguments,
             module_root: root,
             config_file,
             lang,
@@ -434,7 +448,7 @@ impl RunConfig {
                 "{runner} supports only full test scope"
             );
             ensure!(
-                config.jobs.get() == 1,
+                config.jobs.get() == 1 || config.lang == Lang::Vitest,
                 "{runner} currently supports only jobs = 1"
             );
             ensure!(
@@ -821,7 +835,24 @@ mod tests {
         assert_eq!(resolve(root.path())?.lang, Lang::Node);
         fs::write(
             root.path().join("mutie.toml"),
-            "jobs=4\n[js]\nrunner='vitest'\n",
+            "jobs=4\n[js]\nrunner='vitest'\nargs=['--project', 'unit']\n",
+        )?;
+        let config = resolve(root.path())?;
+        assert_eq!((config.lang, config.jobs.get()), (Lang::Vitest, 4));
+        assert_eq!(config.js_arguments.unwrap(), ["--project", "unit"]);
+        fs::write(
+            root.path().join("mutie.toml"),
+            "[js]\nrunner='bun'\nargs=['unit']\n",
+        )?;
+        assert!(
+            resolve(root.path())
+                .unwrap_err()
+                .to_string()
+                .contains("only supported for Vitest")
+        );
+        fs::write(
+            root.path().join("mutie.toml"),
+            "jobs=4\n[js]\nrunner='node'\n",
         )?;
         assert!(
             resolve(root.path())

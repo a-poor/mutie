@@ -711,16 +711,22 @@ impl SavedReport {
             }
         } else if self.run.effective_config.lang == crate::cli::Lang::Vitest {
             text.push_str(
-                "Runner: Vitest (JavaScript/TypeScript)\nFull suite; fresh command copies\n",
+                "Runner: Vitest (JavaScript/TypeScript)\nThe project's own configuration; stops at the first failure\n",
             );
             if let Some(scope) = &self.run.vitest_scope {
-                text.push_str(&format!("Package: {}\nNode: {}; pnpm: {}; Vitest: {}; Vite: {}\nManifest: {}\nLockfile: {}\n", scope.package, scope.node, scope.pnpm, scope.vitest, scope.vite, scope.manifest_fingerprint, scope.lockfile_fingerprint));
+                text.push_str(&format!(
+                    "Package: {}\nNode: {}; Vitest: {}\nCommand: {}\n",
+                    scope.package,
+                    scope.node,
+                    scope.vitest,
+                    scope.command()
+                ));
             }
         } else if self.run.effective_config.lang == crate::cli::Lang::Rust {
             text.push_str("Language: Rust\nMutation and baseline test scope: unit and integration tests, default features; doctests and ignored tests excluded\n");
             text.push_str(match self.run.effective_config.rust_build_cache {
                 crate::cli::RustBuildCache::Fresh => "Build artifacts: fresh owned directories per baseline/mutation\n",
-                crate::cli::RustBuildCache::Worker => "Build artifacts: fresh baseline; worker-local dependencies, package cleaned before each mutation build\n",
+                crate::cli::RustBuildCache::Worker => "Build artifacts: each worker rebuilds what changed, like cargo test; the original is built from scratch\n",
             });
             if let Some(scope) = &self.run.rust_scope {
                 text.push_str(&format!(

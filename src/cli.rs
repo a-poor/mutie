@@ -102,8 +102,8 @@ pub struct RunArgs {
 
 #[derive(Debug, Default, Args)]
 pub struct SelectionArgs {
-    /// Mutate only lines changed since this branch diverged from a Git revision,
-    /// including uncommitted and untracked work; the full test suite still runs
+    /// Mutate only lines changed since this branch diverged from a Git revision, or next
+    /// to removed code, including uncommitted and untracked work; the full test suite still runs
     #[arg(long, value_name = "REVISION")]
     pub since: Option<String>,
 }

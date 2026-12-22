@@ -23,29 +23,22 @@ pub mod project;
 mod workspace;
 pub use project::{ExecutionScope, Project};
 
-pub const TEST_ARGS: &[&str] = &[
-    "test",
-    "--locked",
-    "--tests",
-    "--no-fail-fast",
-    "--message-format=json",
-];
+pub const TEST_ARGS: &[&str] = &["test", "--locked", "--tests", "--message-format=json"];
 pub const METADATA_ARGS: &[&str] = &["metadata", "--format-version", "1", "--no-deps", "--locked"];
 
-/// Owned by one worker for one run; never shared with the baseline or another worker.
+/// Build output that one worker keeps between mutations, always for the same copy of the
+/// project. The first worker takes over the one that built the original.
 pub struct BuildCache {
     directory: tempfile::TempDir,
-    package: String,
 }
 
 impl BuildCache {
-    pub fn new(package: String) -> Result<Self> {
+    pub fn new() -> Result<Self> {
         Ok(Self {
             directory: tempfile::Builder::new()
                 .prefix("mutie-cargo-worker-")
                 .tempdir()
                 .context("creating worker-local Cargo build cache")?,
-            package,
         })
     }
 }
@@ -54,6 +47,7 @@ async fn cargo(
     args: &[&str],
     root: &Path,
     artifacts: &Path,
+    incremental: bool,
     limit: Duration,
     capture_limit: Option<NonZeroUsize>,
     cancellation: &Cancellation,
@@ -69,6 +63,14 @@ async fn cargo(
         .copied()
         .chain(["--config", &final_dir, "--config", &build_dir])
         .collect();
+    let mut environment = vec![
+        ("CARGO_TARGET_DIR", artifacts.as_os_str()),
+        ("CARGO_BUILD_TARGET_DIR", artifacts.as_os_str()),
+        ("CARGO_BUILD_BUILD_DIR", artifacts.as_os_str()),
+    ];
+    if !incremental {
+        environment.push(("CARGO_INCREMENTAL", OsStr::new("0")));
+    }
     process::run_with_env(
         "cargo",
         &args,
@@ -76,12 +78,7 @@ async fn cargo(
         limit,
         capture_limit,
         cancellation,
-        &[
-            ("CARGO_TARGET_DIR", artifacts.as_os_str()),
-            ("CARGO_BUILD_TARGET_DIR", artifacts.as_os_str()),
-            ("CARGO_BUILD_BUILD_DIR", artifacts.as_os_str()),
-            ("CARGO_INCREMENTAL", OsStr::new("0")),
-        ],
+        &environment,
     )
     .await
 }
@@ -100,6 +97,7 @@ pub async fn discover(
         METADATA_ARGS,
         root,
         artifacts.path(),
+        false,
         limit,
         capture_limit,
         cancellation,
@@ -186,86 +184,22 @@ where
         .map(|cache| cache.directory.path())
         .unwrap_or_else(|| fresh.as_ref().unwrap().path());
     report_progress(progress(TestPhase::Building), limit, cancellation).await;
-    // Cargo's own package cleanup removes *all* local target/fingerprint outputs,
-    // including integration tests, independently of source mtimes or file size.
-    // Registry dependencies remain in this worker's owned directory.
-    let cleaned = if let Some(cache) = cache {
-        let packages: Vec<&str> = scope
-            .workspace
-            .as_ref()
-            .map(|workspace| {
-                workspace
-                    .members
-                    .iter()
-                    .map(|member| member.name.as_str())
-                    .collect()
-            })
-            .unwrap_or_else(|| vec![cache.package.as_str()]);
-        let mut clean_args = vec!["clean", "--locked"];
-        for package in packages {
-            clean_args.extend(["--package", package]);
-        }
-        let mut clean = cargo(
-            &clean_args,
-            root,
-            artifacts,
-            limit.saturating_sub(started.elapsed()),
-            capture_limit,
-            cancellation,
-        )
-        .await?;
-        if !clean.status.success()
-            || clean.timed_out
-            || clean.interrupted
-            || clean.capture_error.is_some()
-        {
-            if !clean.status.success()
-                && !clean.timed_out
-                && !clean.interrupted
-                && clean.capture_error.is_none()
-            {
-                clean.capture_error =
-                    Some("Cargo package cleanup failed before compilation".into());
-            }
-            clean.elapsed = started.elapsed();
-            return prepare(clean, log_limit, Failure::Unknown).await;
-        }
-        Some(clean)
-    } else {
-        None
-    };
     let test_args: Vec<_> = TEST_ARGS
         .iter()
         .copied()
         .chain(scope.workspace.is_some().then_some("--workspace"))
         .collect();
     let build_args: Vec<_> = test_args.iter().copied().chain(["--no-run"]).collect();
-    let build = cargo(
+    let mut build = cargo(
         &build_args,
         root,
         artifacts,
+        cache.is_some(),
         limit.saturating_sub(started.elapsed()),
         capture_limit,
         cancellation,
     )
-    .await;
-    let mut build = match build {
-        Ok(build) => build,
-        Err(error) => {
-            let Some(mut clean) = cleaned else {
-                return Err(error);
-            };
-            if error.is::<Interrupted>() {
-                clean.interrupted = true;
-            } else {
-                clean.capture_error = Some(format!(
-                    "starting Cargo compilation after cleanup: {error:#}"
-                ));
-            }
-            clean.elapsed = started.elapsed();
-            return prepare(clean, log_limit, Failure::Unknown).await;
-        }
-    };
+    .await?;
     let evidence = Evidence::read(&build)?;
     if !scope.build_scripts.is_empty()
         && build.group_remaining
@@ -273,9 +207,6 @@ where
         && !build.interrupted
     {
         build.capture_error = Some("Cargo build script left running descendants".into());
-    }
-    if let Some(clean) = cleaned {
-        build = merge(clean, build, "Cargo compilation")?;
     }
     if !build.status.success()
         || build.timed_out
@@ -327,6 +258,7 @@ where
         &test_args,
         root,
         artifacts,
+        cache.is_some(),
         limit.saturating_sub(started.elapsed()),
         capture_limit,
         cancellation,

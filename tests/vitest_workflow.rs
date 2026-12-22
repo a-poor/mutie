@@ -33,15 +33,20 @@ fn lockfile(root: &Path) -> &'static str {
     locks[0]
 }
 
-fn worker_runner(root: &Path) -> PathBuf {
-    let vitest = root.join("node_modules/vitest").canonicalize().unwrap();
-    for parent in vitest.ancestors() {
-        let candidate = parent.join("node_modules/@vitest/runner/dist/chunk-artifact.js");
-        if candidate.is_file() {
-            return candidate.canonicalize().unwrap();
-        }
-    }
-    panic!("fixture is missing Vitest worker runner");
+/// Copy the prepared fixture, which has real Vitest packages installed.
+fn project(directory: &Path, name: &str) -> PathBuf {
+    let prepared = std::env::var_os("MUTIE_VITEST_FIXTURE").expect("set MUTIE_VITEST_FIXTURE");
+    let root = directory.join(name);
+    assert!(
+        Command::new("cp")
+            .arg("-R")
+            .arg(prepared)
+            .arg(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    root
 }
 
 fn run(root: &Path, reports: &Path, args: &[&str]) -> Output {
@@ -81,21 +86,10 @@ fn report(output: &Output) -> (PathBuf, Value, Value, Value) {
     )
 }
 #[test]
-#[ignore = "requires MUTIE_VITEST_FIXTURE with pinned installed dependencies and Node 24.22.0"]
+#[ignore = "requires MUTIE_VITEST_FIXTURE with installed dependencies"]
 fn scored_runs_saved_evidence_stronger_tests_and_zero_exit_failure() {
-    let prepared =
-        PathBuf::from(std::env::var_os("MUTIE_VITEST_FIXTURE").expect("set MUTIE_VITEST_FIXTURE"));
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("project with spaces");
-    assert!(
-        Command::new("cp")
-            .arg("-R")
-            .arg(&prepared)
-            .arg(&root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    let root = project(temp.path(), "project with spaces");
     let reports = temp.path().join("reports");
     let before: Vec<_> = [
         "src/flags.js",
@@ -114,18 +108,16 @@ fn scored_runs_saved_evidence_stronger_tests_and_zero_exit_failure() {
     assert_eq!(saved["score"]["missed"], 2);
     assert!((saved["score"]["percentage"].as_f64().unwrap() - 200.0 / 3.0).abs() < 0.01);
     assert_eq!(saved["effective_config"]["lang"], "vitest");
-    assert_eq!(saved["vitest_scope"]["node"], "24.22.0");
+    let node = Command::new("node").arg("--version").output().unwrap();
+    assert_eq!(
+        format!("v{}", saved["vitest_scope"]["node"].as_str().unwrap()),
+        String::from_utf8_lossy(&node.stdout).trim()
+    );
     let runner: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("node_modules/vitest/package.json")).unwrap())
             .unwrap();
     assert_eq!(saved["vitest_scope"]["vitest"], runner["version"]);
-    assert_eq!(saved["vitest_scope"]["config"]["test"]["retry"], 0);
-    assert!(
-        saved["vitest_scope"]["reporter_fingerprint"]
-            .as_str()
-            .unwrap()
-            .starts_with("sha256:")
-    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Running tests with vitest run"));
     assert_eq!(inventory["mutations"].as_array().unwrap().len(), 6);
     assert_eq!(outcomes["summary"]["killed"], 4);
     assert_eq!(outcomes["summary"]["missed"], 2);
@@ -164,7 +156,7 @@ fn scored_runs_saved_evidence_stronger_tests_and_zero_exit_failure() {
     );
     let run_bytes = fs::read(directory.join("run.json")).unwrap();
     let mut corrupted = saved.clone();
-    corrupted["vitest_scope"]["manifest_fingerprint"] = "bad".into();
+    corrupted["vitest_scope"]["fingerprints"]["package.json"] = "bad".into();
     fs::write(
         directory.join("run.json"),
         serde_json::to_vec(&corrupted).unwrap(),
@@ -239,7 +231,8 @@ fn scored_runs_saved_evidence_stronger_tests_and_zero_exit_failure() {
         let output = run(&root, &reports, &rerun_args);
         assert!(!output.status.success(), "{file}: {output:?}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("identity changed"),
+            String::from_utf8_lossy(&output.stderr)
+                .contains(&format!("{file} changed since the saved run")),
             "{file}: {output:?}"
         );
         let (_, failed, _, results) = report(&output);
@@ -284,13 +277,6 @@ fn scored_runs_saved_evidence_stronger_tests_and_zero_exit_failure() {
     );
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("Found 0 mutations"));
-    fs::write(&test, "import {test,expect} from 'vitest'; import {enabled} from '../src/flags.js'; test('early mutation exit',()=>{if (!enabled()) process.exit(0); expect(enabled()).toBe(true);});").unwrap();
-    let output = run(&root, &reports, &["--include", "src/flags.js"]);
-    assert!(!output.status.success());
-    let (_, failed, _, failed_outcomes) = report(&output);
-    assert_eq!(failed["status"], "failed");
-    assert_eq!(failed_outcomes["summary"]["errors"], 1);
-    assert_eq!(failed_outcomes["mutations"][0]["outcome"], "error");
     // Successful process exit without a completed runner is an infrastructure failure.
     fs::write(
         root.join("node_modules/vitest/vitest.mjs"),
@@ -317,7 +303,6 @@ fn unsupported_vitest_options_fail_before_execution() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("package.json"), "{}").unwrap();
     for (args, message) in [
-        (vec!["--jobs", "2"], "only jobs = 1"),
         (vec!["--test-scope", "affected"], "only full test scope"),
         (
             vec!["--rust-build-cache", "worker"],
@@ -344,165 +329,219 @@ fn unsupported_vitest_options_fail_before_execution() {
 }
 
 #[test]
-#[ignore = "requires prepared MUTIE_VITEST_FIXTURE; mutation-triggered lifecycle errors"]
-fn lifecycle_mutation_failures_do_not_improve_scores() {
-    lifecycle_cli_cases(&[
-        (
-            false,
-            "const extended = test.extend({value: async ({}, use) => { expect(ready).toBe(true); await use(1); }}); extended('fixture', ({value}) => expect(value).toBe(1));",
-        ),
-        (
-            false,
-            "test('cleanup', () => { onTestFinished(() => expect(ready).toBe(true)); });",
-        ),
-        (
-            false,
-            "aroundEach(async run => { await run(); expect(ready).toBe(true); }); test('around', () => {});",
-        ),
-        (
-            true,
-            "const extended = test.extend({value: async ({}, use) => { await use(1); }}); extended('fixture body', ({value}) => { onTestFinished(() => {}); expect(ready).toBe(true); });",
-        ),
-        (
-            true,
-            "beforeEach(() => () => {}); aroundEach(async run => { await run(); }); test('body', () => expect(ready).toBe(true));",
-        ),
-    ]);
+fn listing_needs_no_tools_and_missing_packages_are_explained() {
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = root.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("package.json", r#"{"scripts":{"test":"vitest"}}"#);
+    write("vitest.config.ts", "throw new Error('must not run');");
+    write("src/a.tsx", "export const A = () => <p hidden={true} />;");
+    write("src/b.ts", "export const = ;");
+    let mutie = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_mutie"))
+            .current_dir(root.path())
+            .env("PATH", "")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = mutie(&["list"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("src/a.tsx") && text.contains("1 mutations"),
+        "{text}"
+    );
+    assert!(text.contains("Excluded src/b.ts: unsupported"), "{text}");
+    let output = mutie(&["list", "--json"]);
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["mutations"].as_array().unwrap().len(), 1);
+    let output = mutie(&["check"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Vitest isn't installed"),
+        "{output:?}"
+    );
+    write("node_modules/vitest/vitest.mjs", "");
+    write(
+        "node_modules/vitest/package.json",
+        r#"{"version":"0.34.6"}"#,
+    );
+    let output = mutie(&["check"]);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Vitest 0.34.6 is too old"),
+        "{output:?}"
+    );
 }
 
 #[test]
-#[ignore = "requires prepared MUTIE_VITEST_FIXTURE; scoped fixture mutation outcomes"]
-fn scoped_fixture_mutation_failures_preserve_scores() {
-    let mut cases = Vec::new();
-    for scope in ["file", "worker"] {
-        cases.push((true, format!("const extended=test.extend({{value:[async({{}},use)=>{{await use(1);}},{{scope:'{scope}'}}]}}); extended('body',({{value}})=>{{expect(value).toBe(1); expect(ready).toBe(true);}});")));
-        cases.push((false, format!("const extended=test.extend({{value:[async({{}},use)=>{{await use(1); expect(ready).toBe(true);}},{{scope:'{scope}'}}]}}); extended('body',({{value}})=>expect(value).toBe(1));")));
-    }
-    let borrowed: Vec<_> = cases
-        .iter()
-        .map(|(killed, code)| (*killed, code.as_str()))
-        .collect();
-    lifecycle_cli_cases(&borrowed);
-}
-
-fn lifecycle_cli_cases(cases: &[(bool, &str)]) {
-    let prepared =
-        PathBuf::from(std::env::var_os("MUTIE_VITEST_FIXTURE").expect("set MUTIE_VITEST_FIXTURE"));
+#[ignore = "requires MUTIE_VITEST_FIXTURE with installed dependencies"]
+fn failures_anywhere_in_the_run_catch_the_mutation() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("lifecycle project");
-    assert!(
-        Command::new("cp")
-            .arg("-R")
-            .arg(&prepared)
-            .arg(&root)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let runner = worker_runner(&root);
-    let original_runner = fs::read(root.join(&runner)).unwrap();
+    let root = project(temp.path(), "lifecycle project");
+    let reports = temp.path().join("reports");
     let source = "export const ready = true;\n";
     fs::write(root.join("src/lifecycle.js"), source).unwrap();
-    let reports = temp.path().join("reports");
-    for &(killed, code) in cases {
-        let test_source = format!(
-            "import {{test,expect,onTestFinished,aroundEach,beforeEach}} from 'vitest';\nimport {{ready}} from '../src/lifecycle.js';\n{code}\n"
-        );
-        fs::write(root.join("test/lifecycle.test.js"), &test_source).unwrap();
-        let output = run(
-            &root,
-            &reports,
-            &[
-                "--include",
-                "src/lifecycle.js",
-                "--fail-on-missed",
-                "--min-score",
-                "100",
-            ],
-        );
-        assert_eq!(
-            output.status.code(),
-            Some(if killed { 0 } else { 1 }),
-            "{output:?}"
-        );
+    for (caught, code) in [
+        (true, "test('body', () => expect(ready).toBe(true));"),
+        (
+            true,
+            "beforeAll(() => expect(ready).toBe(true)); test('setup', () => {});",
+        ),
+        (
+            true,
+            "afterAll(() => expect(ready).toBe(true)); test('cleanup', () => {});",
+        ),
+        (
+            true,
+            "const extended = test.extend({value: async ({}, use) => { await use(1); expect(ready).toBe(true); }}); extended('fixture', ({value}) => expect(value).toBe(1));",
+        ),
+        (
+            true,
+            "if (!ready) throw new Error('while loading'); test('load', () => {});",
+        ),
+        (
+            true,
+            "test('late', async () => { if (!ready) Promise.reject(new Error('unhandled')); await new Promise(r => setTimeout(r, 50)); });",
+        ),
+        (
+            true,
+            "test('exit', () => { if (!ready) process.exit(0); });",
+        ),
+        (
+            false,
+            "test('unrelated', () => expect(typeof ready).toBe('boolean'));",
+        ),
+    ] {
+        fs::write(
+            root.join("test/lifecycle.test.js"),
+            format!("import {{test,expect,beforeAll,afterAll}} from 'vitest';\nimport {{ready}} from '../src/lifecycle.js';\n{code}\n"),
+        )
+        .unwrap();
+        let output = run(&root, &reports, &["--include", "src/lifecycle.js"]);
+        assert!(output.status.success(), "{code}: {output:?}");
         let (_, saved, inventory, outcomes) = report(&output);
         assert_eq!(inventory["mutations"].as_array().unwrap().len(), 1);
-        assert_eq!(outcomes["baseline"]["outcome"], "passed");
-        assert_eq!(outcomes["summary"]["killed"], u64::from(killed));
-        assert_eq!(outcomes["summary"]["errors"], u64::from(!killed));
+        assert_eq!(outcomes["baseline"]["outcome"], "passed", "{code}");
         assert_eq!(
             outcomes["mutations"][0]["outcome"],
-            if killed { "killed" } else { "error" }
+            if caught { "killed" } else { "missed" },
+            "{code}"
         );
-        assert_eq!(saved["score"]["killed"], u64::from(killed));
-        assert_eq!(fs::read(root.join(&runner)).unwrap(), original_runner);
+        assert_eq!(saved["score"]["killed"], u64::from(caught));
         assert_eq!(
             fs::read_to_string(root.join("src/lifecycle.js")).unwrap(),
             source
         );
-        assert_eq!(
-            fs::read_to_string(root.join("test/lifecycle.test.js")).unwrap(),
-            test_source
-        );
     }
 }
 
 #[test]
-#[ignore = "requires prepared MUTIE_VITEST_FIXTURE; coverage-only config identity"]
-fn coverage_only_config_runs_and_invalidates_reruns() {
-    let prepared =
-        PathBuf::from(std::env::var_os("MUTIE_VITEST_FIXTURE").expect("set MUTIE_VITEST_FIXTURE"));
+#[ignore = "requires MUTIE_VITEST_FIXTURE with installed dependencies"]
+fn projects_keep_their_own_configuration_script_and_syntax() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("config project");
-    assert!(
-        Command::new("cp")
-            .arg("-R")
-            .arg(prepared)
-            .arg(&root)
-            .status()
-            .unwrap()
-            .success()
+    let root = project(temp.path(), "config project");
+    for directory in ["src", "test"] {
+        fs::remove_dir_all(root.join(directory)).unwrap();
+    }
+    let write = |name: &str, text: &str| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
+    manifest["scripts"]["test"] =
+        "tsc --noEmit && KIND=unit vitest run unit --config config/vitest.config.mjs --coverage"
+            .into();
+    write("package.json", &manifest.to_string());
+    // Globals, an alias, a setup file, other reporters and impossible coverage.
+    write(
+        "config/vitest.config.mjs",
+        "import { writeFileSync } from 'node:fs'; writeFileSync('config-ran', ''); export default { test: { globals: true, include: ['checks/**/*.ts'], setupFiles: ['./checks/setup.ts'], reporters: ['verbose'], outputFile: 'theirs.txt', coverage: { enabled: true, thresholds: { lines: 100 } } }, resolve: { alias: { '@': new URL('../src', import.meta.url).pathname } } };",
     );
-    let config = "import {defineConfig} from 'vitest/config'; export default defineConfig({test:{coverage:{reporter:['text','json','html','clover']}}});";
-    fs::write(root.join("vite.config.ts"), config).unwrap();
-    let source = "export const ready = true;";
-    fs::write(root.join("src/config-probe.js"), source).unwrap();
-    fs::write(root.join("test/config-probe.test.js"), "import {test,expect} from 'vitest'; import {ready} from '../src/config-probe.js'; test('ready',()=>expect(ready).toBe(true));").unwrap();
+    write(
+        "checks/setup.ts",
+        "import { writeFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; writeFileSync(tmpdir() + '/mutie-left-behind', ''); (globalThis as any).kind = process.env.KIND;",
+    );
+    write(
+        "checks/unit.ts",
+        "import { execFileSync } from 'node:child_process'; import { View } from '@/view'; test('view', () => { expect(execFileSync('installed-tool').toString()).toBe('found'); expect(kind).toBe('unit'); expect(View({ open: true })).toMatchObject(['p', { hidden: false }, 'text']); });",
+    );
+    let tool = root.join("node_modules/.bin/installed-tool");
+    fs::write(&tool, "#!/bin/sh\nprintf found\n").unwrap();
+    fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    write(
+        "checks/broken.ts",
+        "test('not part of the test script', () => { throw new Error('no'); });",
+    );
+    write(
+        "src/view.tsx",
+        "/** @jsxRuntime classic */\n/** @jsx h */\nconst h = (...parts: unknown[]) => parts;\nexport const View = (p: { open: boolean }) => p.open ? <p hidden={false}>text</p> : true;\n",
+    );
     let reports = temp.path().join("reports");
-    let output = run(&root, &reports, &["--include", "src/config-probe.js"]);
+    let output = run(&root, &reports, &[]);
     assert!(output.status.success(), "{output:?}");
     let (directory, saved, _, outcomes) = report(&output);
+    assert_eq!(outcomes["summary"]["killed"], 1, "{outcomes}");
+    assert_eq!(outcomes["summary"]["missed"], 1, "{outcomes}");
+    assert_eq!(
+        saved["vitest_scope"]["arguments"],
+        serde_json::json!(["unit", "--config", "config/vitest.config.mjs"])
+    );
+    assert_eq!(saved["vitest_scope"]["environment"]["KIND"], "unit");
+    // Whatever the tests leave in the temporary directory is removed with the run.
+    assert!(!std::env::temp_dir().join("mutie-left-behind").exists());
+    for name in ["config-ran", "coverage", "theirs.txt"] {
+        assert!(!root.join(name).exists(), "{name}");
+    }
+    // Configuration reached through the test script counts as a change too.
+    let config = fs::read_to_string(root.join("config/vitest.config.mjs")).unwrap();
+    write("config/vitest.config.mjs", &format!("{config}\n"));
+    let output = run(&root, &reports, &["--rerun", directory.to_str().unwrap()]);
+    assert!(!output.status.success());
     assert!(
-        saved["vitest_scope"]["project_config_fingerprints"]["vite.config.ts"]
-            .as_str()
+        String::from_utf8_lossy(&output.stderr)
+            .contains("config/vitest.config.mjs changed since the saved run"),
+        "{output:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires MUTIE_VITEST_FIXTURE with installed dependencies"]
+fn parallel_workers_agree_with_one_worker_and_hangs_time_out() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = project(temp.path(), "parallel project");
+    let reports = temp.path().join("reports");
+    let outcomes = |args: &[&str]| {
+        let output = run(&root, &reports, args);
+        assert!(output.status.success(), "{output:?}");
+        let (_, _, _, outcomes) = report(&output);
+        let mut outcomes: Vec<_> = outcomes["mutations"]
+            .as_array()
             .unwrap()
-            .starts_with("sha256:")
-    );
-    assert_eq!(outcomes["baseline"]["outcome"], "passed");
-    assert_eq!(outcomes["summary"]["killed"], 1);
-    assert_eq!(outcomes["summary"]["errors"], 0);
-    assert_eq!(
-        fs::read_to_string(root.join("vite.config.ts")).unwrap(),
-        config
-    );
-    assert_eq!(
-        fs::read_to_string(root.join("src/config-probe.js")).unwrap(),
-        source
-    );
-    assert!(!root.join("coverage").exists());
-    fs::write(root.join("vite.config.ts"), format!("{config}\n")).unwrap();
-    let changed = run(
-        &root,
-        &reports,
-        &["--rerun", directory.to_str().unwrap(), "--id", "1"],
-    );
-    assert!(!changed.status.success(), "{changed:?}");
-    assert!(
-        String::from_utf8_lossy(&changed.stderr).contains("configuration identity changed"),
-        "{changed:?}"
-    );
-    fs::write(root.join("vite.config.ts"), "import {writeFileSync} from 'node:fs'; writeFileSync('config-executed','bad'); export default {};").unwrap();
-    let rejected = run(&root, &reports, &["--list"]);
-    assert!(!rejected.status.success());
-    assert!(!root.join("config-executed").exists());
+            .iter()
+            .map(|m| (m["id"].as_u64(), m["outcome"].as_str().unwrap().to_owned()))
+            .collect();
+        outcomes.sort();
+        outcomes
+    };
+    let one = outcomes(&[]);
+    assert_eq!(one.len(), 6);
+    assert_eq!(outcomes(&["--jobs", "3"]), one);
+    fs::write(
+        root.join("src/hang.js"),
+        "export const stop = true;\nexport const wait = () => { while (!stop); return 1; };\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("test/hang.test.js"),
+        "import {test,expect} from 'vitest'; import {wait} from '../src/hang.js'; test('hang', () => expect(wait()).toBe(1));",
+    )
+    .unwrap();
+    let hung = outcomes(&["--include", "src/hang.js"]);
+    assert_eq!(hung, [(Some(1), "timeout".to_owned())]);
 }

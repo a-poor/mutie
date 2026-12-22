@@ -65,13 +65,13 @@ export default 'default value';
                 m.operator,
                 m.original(),
                 &m.replacement,
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             assert!(!valid_replacement(
                 Operator::NumberReplace,
                 m.original(),
                 &m.replacement,
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             m.apply(root.path())?;
             assert_eq!(
@@ -152,7 +152,12 @@ fn string_recipes_use_values_not_source_length_and_reject_invalid_escapes() -> R
             "'\\\n\\\r\n'",
         ] {
             assert!(
-                valid_replacement(Operator::StringReplace, token, "(\"x\")", syntax == "ts"),
+                valid_replacement(
+                    Operator::StringReplace,
+                    token,
+                    "(\"x\")",
+                    Syntax::from_extension(syntax).unwrap()
+                ),
                 "{token:?}"
             );
             let (_, found) = scan(&format!("export const s={token};"), syntax)?;
@@ -177,14 +182,19 @@ fn string_recipes_use_values_not_source_length_and_reject_invalid_escapes() -> R
             r#"'\"'"#,
         ] {
             assert!(
-                valid_replacement(Operator::StringReplace, token, "(\"\")", syntax == "ts"),
+                valid_replacement(
+                    Operator::StringReplace,
+                    token,
+                    "(\"\")",
+                    Syntax::from_extension(syntax).unwrap()
+                ),
                 "{token:?}"
             );
             assert!(!valid_replacement(
                 Operator::StringReplace,
                 token,
                 "(\"x\")",
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
         }
         for token in [
@@ -209,7 +219,12 @@ fn string_recipes_use_values_not_source_length_and_reject_invalid_escapes() -> R
         ] {
             for changed in ["(\"\")", "(\"x\")"] {
                 assert!(
-                    !valid_replacement(Operator::StringReplace, token, changed, syntax == "ts"),
+                    !valid_replacement(
+                        Operator::StringReplace,
+                        token,
+                        changed,
+                        Syntax::from_extension(syntax).unwrap()
+                    ),
                     "{token:?}"
                 );
             }
@@ -219,7 +234,7 @@ fn string_recipes_use_values_not_source_length_and_reject_invalid_escapes() -> R
                 Operator::StringReplace,
                 "'payload'",
                 wrong,
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
         }
     }

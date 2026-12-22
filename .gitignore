@@ -1,2 +1,6 @@
 /target
 .mutie/
+
+# Private projects used by the release evals
+/evals/local.json
+__pycache__/

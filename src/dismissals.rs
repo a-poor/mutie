@@ -633,10 +633,8 @@ pub async fn check(config: &RunConfig, cancellation: &Cancellation) -> Result<()
             }
             if language == Lang::Node {
                 return crate::node::discover(&source, &scope, &discovery_cancellation);
-            } else {
-                crate::vitest::project::Project::load(&source, &discovery_cancellation)?;
             }
-            crate::javascript::discover(&source, &scope, &discovery_cancellation)
+            crate::vitest::discover(&source, &scope, &discovery_cancellation)
         })
         .await
         .context("JavaScript dismissal discovery panicked")??;

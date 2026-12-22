@@ -9,13 +9,11 @@ not relicense that material.
 The benchmark projects themselves are not vendored here. They are checked out
 separately when running the audit scripts. This repository retains our extra
 tests and audit tools, result records, and small upstream excerpts in patches,
-mutation diffs, and diagnostic output. The Vitest adapter also contains exact
-source anchors and modified snippets used to instrument its isolated runner.
+mutation diffs, and diagnostic output.
 
 The notices below accompany those excerpts. They cover benchmark material named
 for the corresponding project under `benchmarks/`, including nested fixtures and
-results. The Vitest notice also applies to the upstream snippets in
-`src/vitest/lifecycle.rs`. Original test additions and audit tools written for
+results. Original test additions and audit tools written for
 Mutie remain available under Mutie's dual license.
 
 ## Upstream licenses

@@ -30,14 +30,14 @@ fn standalone_calls_preserve_spans_and_reject_other_contexts() -> Result<()> {
                 Operator::CallRemove,
                 mutation.original(),
                 ";",
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             for bad in ["", "void 0", "{}", "false", "; injected();"] {
                 assert!(!valid_replacement(
                     Operator::CallRemove,
                     mutation.original(),
                     bad,
-                    syntax == "ts"
+                    Syntax::from_extension(syntax).unwrap()
                 ));
             }
             mutation.apply(root.path())?;
@@ -70,7 +70,12 @@ fn standalone_calls_preserve_spans_and_reject_other_contexts() -> Result<()> {
             "await a();",
         ] {
             assert!(
-                !valid_replacement(Operator::CallRemove, invalid, ";", syntax == "ts"),
+                !valid_replacement(
+                    Operator::CallRemove,
+                    invalid,
+                    ";",
+                    Syntax::from_extension(syntax).unwrap()
+                ),
                 "{invalid}"
             );
         }
@@ -106,7 +111,7 @@ async fn native_calls_skip_all_evaluation_and_preserve_statement_boundaries() ->
                     Operator::CallRemove,
                     mutation.original(),
                     ";",
-                    syntax == "ts"
+                    Syntax::from_extension(syntax).unwrap()
                 ));
                 fs::write(root.path().join("package.json"), r#"{"type":"module"}"#)?;
                 mutation.apply(root.path())?;

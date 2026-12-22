@@ -2,9 +2,6 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    // A cached candidate must never inherit the preceding candidate's outputs.
-    assert!(!out.join("previous-build").exists(), "stale generated artifact");
-    fs::write(out.join("previous-build"), "owned").unwrap();
     let input = fs::read_to_string("build-input.txt").unwrap();
     let value = if PathBuf::from("tests/build-mode").exists() {
         "test-dependent".into()

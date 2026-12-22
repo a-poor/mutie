@@ -110,9 +110,7 @@ fn tooling_notes(root: &Path, lang: Lang) -> Result<()> {
         Lang::Python => "CPython 3.14.7 / pytest 9.0.2 in an explicitly supplied venv",
         Lang::Node => "Node 24.22.0",
         Lang::Bun => "Bun 1.3.11+af24e281e or 1.4.4+38afee6c8",
-        Lang::Vitest => {
-            "Node 24.22.0 / an audited Vitest-Vite version pair / an audited package-manager installation"
-        }
+        Lang::Vitest => "Vitest 1.0 or later, installed in node_modules, and the Node it runs on",
         Lang::Rust => {
             "host Cargo toolchain; ordinary packages/workspaces; [rust].packages selects mutation members, tests cover the full workspace"
         }
@@ -145,15 +143,6 @@ fn tooling_notes(root: &Path, lang: Lang) -> Result<()> {
         );
         if lang == Lang::Vitest {
             reject_vite_plus_test(&package)?;
-            ensure!(
-                manager
-                    .is_some_and(|name| crate::vitest::project::PACKAGE_MANAGERS.contains(&name)),
-                "unsupported packageManager; supported installation selectors: {}; other versions/layouts are not implemented; project files were not changed",
-                crate::vitest::project::PACKAGE_MANAGERS.join(", ")
-            );
-            eprintln!(
-                "pnpm requires its isolated layout; npm, Yarn and Bun require the audited hoisted layout. Yarn PnP/workspaces are not supported. Full installation validation happens on a run."
-            );
         }
         if matches!(lang, Lang::Node | Lang::Bun) {
             eprintln!(
@@ -187,6 +176,9 @@ fn render(lang: Lang, python: Option<&Path>) -> Result<String> {
         "# Mutie configuration. Run `mutie check` to validate the project.\n# jobs = 1\n# timeout = 30 # seconds per mutation; omit for an automatic timeout\n\n",
     );
     text.push_str(&toml::to_string(&table)?);
+    if lang == Lang::Vitest {
+        text.push_str("# args = [\"--project\", \"unit\"] # for `vitest run`; omit to use the project's test script\n");
+    }
     text.push_str("# path = \".\" # relative to this file\n# enabled = false # temporarily disable this language\n# include = [\"src/**\"]\n# exclude = []\n# operators = [] # all supported operators\n");
     if lang == Lang::Rust {
         text.push_str("# packages = [] # all workspace members; tests always cover the full workspace\n# build_cache = \"worker\" # or \"fresh\" to rebuild dependencies for every mutation\n");

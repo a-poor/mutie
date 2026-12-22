@@ -32,14 +32,14 @@ fn loops_preserve_spans_and_reject_wrong_recipes() -> Result<()> {
                 m.operator,
                 m.original(),
                 &m.replacement,
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             for bad in ["false", "(false)", "(false && unrelated)", "(true || (a))"] {
                 assert!(!valid_replacement(
                     m.operator,
                     m.original(),
                     bad,
-                    syntax == "ts"
+                    Syntax::from_extension(syntax).unwrap()
                 ));
             }
             m.apply(root.path())?;
@@ -67,7 +67,7 @@ fn loops_preserve_spans_and_reject_wrong_recipes() -> Result<()> {
                 Operator::LoopSkip,
                 original,
                 &format!("(false && ({original}))"),
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
         }
     }
@@ -86,7 +86,7 @@ fn loops_exclude_literals_iterators_do_while_and_types() -> Result<()> {
             m.operator,
             m.original(),
             &m.replacement,
-            true
+            Syntax::TypeScript
         ));
     }
     Ok(())
@@ -137,7 +137,7 @@ async fn native_loops_skip_conditions_bodies_updates_and_preserve_initializers()
                     Operator::LoopSkip,
                     found[0].original(),
                     &found[0].replacement,
-                    syntax == "ts"
+                    Syntax::from_extension(syntax).unwrap()
                 ));
                 fs::write(root.path().join("package.json"), r#"{"type":"module"}"#)?;
                 found[0].apply(root.path())?;

@@ -50,8 +50,8 @@ broader compatibility remains release work.
 | --- | --- | --- | --- | --- |
 | Go | `go test` | Established | One Go module, multiple packages; full or affected-package tests; 13 operators | Broader project/runtime evidence and feedback-time validation |
 | Rust | Cargo / standard Rust test harness | Validated | Ordinary packages/workspaces on Unix; owned project build scripts, member selection, internal path dependencies, unit/integration tests; scoped mutations | Broader project/platform evidence; proc macros, external paths and broader build environments |
-| TypeScript | Vitest | Validated | One pinned ESM package with an audited installation; expression, branch, loop and call mutations; serial full-suite runs, reports, reruns and review/policies; Pathe findings and stronger tests | Broader project/config/runtime evidence; parallel workers |
-| JavaScript | Vitest | Validated | One pinned ESM package with an audited installation; serial execution of expression, branch, loop and call mutations; Hyparquet full-inventory attempts, stronger-test reruns and review/policies | Broader project/config/runtime evidence; unresolved policy/redundant cases and timeout |
+| TypeScript, TSX | Vitest | Validated | Vitest 1.0 or later with the project's own configuration; projects and monorepos; parallel workers; all mutations, reports, reruns and review/policies | Release evals; Vue/Svelte files; packages whose dependencies are linked from outside |
+| JavaScript, JSX | Vitest | Validated | Same as TypeScript | Same as TypeScript |
 | JavaScript | Node.js test runner | Validated | One dependency-free ESM package on Node 24.22.0; serial execution of expression, branch, loop and call mutations; reports, reruns and review/policies | Broader package/runtime scope; remaining scheduling/delivery findings |
 | TypeScript | Node.js test runner | Validated | Native erasable `.ts` on Node 24.22.0; serial full-suite runs, reports, reruns and review/policies; unchanged Bragkit findings and stronger tests | Broader layouts/dependencies/runtime evidence |
 | JavaScript | Bun test runner | Validated | Audited 1.3.11 and 1.4.4, dependency-free ESM; serial execution of expression, branch, loop and call mutations, reports/reruns/review; unchanged pp-is real-project findings | Broader project/runtime evidence; remaining pp-is findings |
@@ -110,7 +110,7 @@ matrix remain release-qualification gaps.
 - Project/test scope: ordinary packages and workspaces, each member with a library,
   one or more binaries, or both; root lockfile, registry/git/internal path
   dependencies, manifest profiles, a root toolchain file, inherited metadata, default features and unit/integration tests.
-  Executes `cargo test --locked --tests --no-fail-fast`, adding `--workspace` for
+  Executes `cargo test --locked --tests`, adding `--workspace` for
   workspaces. Member selection narrows mutations, not tests. No affected-test selection.
 - Mutation coverage: `boolean_flip`, `comparison_invert`, `comparison_boundary`,
   `logical_swap`, `negation_remove`, `arithmetic_replace` (binary `+ ↔ -`, `* ↔ /`, `% → *`).
@@ -233,92 +233,18 @@ arithmetic; remainder's acceptance is native/fixture evidence.
 
 ## JavaScript / TypeScript — Vitest
 
-**Levels: TypeScript and JavaScript Validated within the pinned ESM runner scope.**
+Mutie runs the project's own, unmodified Vitest and reads its JSON results. See
+[how it works and its limits](docs/runners.md#vitest).
 
-The [first scope audit](benchmarks/vitest-initial-scope.md) selects one ESM package,
-Node execution, `.js`/`.ts` source, pnpm's self-contained locked dependencies and
-`boolean_flip`. Initial tool evidence is Node 24.22.0, pnpm 11.10.0 and Vitest 4.1.9
-on macOS. Config support is limited to static coverage-reporter-only declarations;
-other custom configs/plugins, browser environments, JSX/TSX, CommonJS,
-monorepos remain deferred. The package-manager extension accepts npm 11.19.1
-(lock v3), Yarn 4.18.1 (node-modules/classic), Bun 1.3.11 (hoisted text lock)
-and the original pnpm 11.10.0 isolated store. Exact runner instrumentation is
-unchanged. See [installation acceptance and limits](benchmarks/package-managers.md).
-PnP, external links, alternative linkers and workspaces need separate validation.
-Vite+ installation delegation does not establish support for its bundled `vp test` runner.
+The command and its results were checked on Vitest 1.6.1, 2.0.5, 2.1.9, 3.0.9, 3.1.4,
+3.2.7, 4.0.18, 4.1.12, 5.0.5 and 5.1.2 with passing runs and with failures in tests,
+hooks, imports and unhandled errors. One case differs: if a test process runs out of
+memory, Vitest 3.2.7 writes no results, so Mutie reports an error. The others report a
+failed run.
 
-[UFO acceptance](benchmarks/vitest-ufo.md) adds pnpm 10.33.2, the exact
-Vitest 4.1.5 / Vite 8.0.10 pair, and TypeScript without a package `type` field
-when runtime JavaScript/CommonJS inputs are absent. Its original lint/typecheck
-recipe is retained with pinned ESLint, Prettier and TypeScript tools. An owned
-supplemental compiler config includes the type tests omitted by upstream's
-source-only tsconfig, and actual compiler-file evidence is required. Type errors,
-lint failures and lifecycle/body mixtures remain errors. This does not broaden
-arbitrary scripts, plugins, loaders or runtime versions.
-
-The mixed-syntax fixture passes four direct Vitest tests; separate JS/TS probes
-show survivors killed by stronger tests. Pathe is selected for real TypeScript
-validation: its direct full Vitest baseline passes 467 tests (8 skipped, 8 todo).
-`mutie vitest-list` validates metadata and discovers boolean flips and comparison mutations.
-[`mutie vitest-check`](benchmarks/vitest-execution.md) now runs an isolated baseline;
-its adapter has fixture mutation/failure/cleanup probes through the shared command
-classifier, including rejection of missing completion after exit zero.
-`mutie PATH --lang vitest` now produces scored fixture runs and saved reports:
-four kills and two survivors across six JS/TS mutations, with a stronger JS test
-killing the remaining survivor in a filtered fresh scan. See
-[CLI acceptance](benchmarks/vitest-shared-runs.md). The first complete Pathe run
-with its original config produced 12 kills and two survivors in 94.00 seconds,
-with no execution errors. Both survivors expose observable boundary behaviors:
-an empty-cwd path fallback and repeated alias expansion. Three stronger tests
-kill both in an 18.79-second focused rerun; see
-[TypeScript milestone acceptance](benchmarks/vitest-pathe-survivors.md). JavaScript
-now has a real-project target: [Hyparquet](benchmarks/vitest-javascript-hyparquet.md)
-provides 133 discovered flips and a passing 724-test isolated baseline. Its
-NodeNext config is accepted only for JavaScript-only type checking. Nineteen
-sampled mutations produced 17 kills and two survivors. Stronger tests kill both
-in a 55.60-second saved-selection rerun; the byte-length gap affects binary filter
-equality, while default strictness is a lower-priority helper contract. See
-[JavaScript acceptance and runtime limits](benchmarks/vitest-hyparquet-findings.md).
-The [full inventory review](benchmarks/vitest-hyparquet-full.md) subsequently
-attempts all 133 candidates across preserved runs: 89 kills, 41 survivors, two
-unhandled callback errors and one timeout. Original failed runs retain unavailable
-scores; the aggregate is not a full-project score. Test-only improvements kill
-36 survivors and turn both callback errors into ordinary kills in a 43-candidate
-rerun; five remain (four redundant scan settings and an unknown-operator policy
-case). No classification rule was relaxed. Direct probes also
-show why JSON `success` and exit status alone are insufficient: unhandled errors
-and all-skipped runs need explicit rejection.
-
-The initial preview used a Pathe copy with its coverage-only config removed.
-The [coverage-only config gate](benchmarks/vitest-coverage-config.md) now accepts
-the original config without executing it: discovery finds fourteen mutations and
-the isolated baseline passes 467 tests with 16 skipped/todo. Package dependencies
-remain the prepared pinned installation; this is not arbitrary upstream config support.
-
-Current CLI scope is explicit `--lang vitest`, one worker and full-suite tests.
-Focused saved-ID and missed-only reruns now support stronger-test validation for
-both JS and TS, with fresh source matching and strict package/runner/config
-identity checks. The browser exports explicit `--lang vitest` commands; see
-[rerun acceptance](benchmarks/vitest-focused-reruns.md). Dismissal review and CI
-policies now have separate JS/TS fixture evidence: accepted gaps remain raw
-survivors, minimum scores still include them, and stale decisions need review.
-See [review/policy acceptance](benchmarks/vitest-dismissals.md). Next gates are
-broader lifecycle/config scope and parallel execution. The [feedback profile](benchmarks/vitest-feedback-profile.md)
-records stable roughly 26-second survivor reruns, a slower launcher PATH pair,
-and test-only copy/validation/cleanup timings. The subsequent
-[Node reuse change](benchmarks/vitest-node-reuse.md) resolves the launcher once per
-run while retaining per-command executable and project identity checks.
-The [lifecycle evidence](benchmarks/vitest-lifecycle-attribution.md) now distinguishes
-body failures from lifecycle failures in the pinned worker. Successful test-scoped
-fixtures, traditional hooks, aroundEach and completion callbacks can accompany
-body kills. Lifecycle and mixed failures remain errors. Pending async assertions
-from setup and post-body assertion-count failures remain conservatively rejected;
-`test.fails` is unsupported. Instrumentation only modifies the disposable dependency
-copy and requires the exact audited runner bytes. File/worker fixture setup, body
-and teardown, nested hooks, and concurrent body/cleanup mixtures now have fixture
-evidence. Cross-file fixture reuse, cancellation during scoped teardown and
-parallel workers remain unvalidated. JavaScript acceptance is independent of the
-TypeScript milestone; neither promotes JSX or TSX support.
+Until 2026-12, Mutie ran a modified copy of one exact Vitest version and treated
+failures outside test bodies as errors. The `benchmarks/vitest-*.md` records describe
+that adapter. Their findings still hold, but reports it saved can't be opened.
 
 ## JavaScript / TypeScript — Node.js test runner
 

@@ -224,7 +224,14 @@ fn workflow(runner: &str, syntax: &str) {
         runner,
         &["--operator", "number_replace", "--min-score", "100"],
     );
-    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    // Vitest counts any failed run as a catch, leaving the other, untested literal below
+    // the minimum score. Node and Bun require a failed test body.
+    let caught = runner == "vitest";
+    assert_eq!(
+        failed.status.code(),
+        Some(if caught { 3 } else { 1 }),
+        "{failed:?}"
+    );
     let stdout = String::from_utf8_lossy(&failed.stdout);
     let failed_dir = PathBuf::from(
         stdout
@@ -236,9 +243,9 @@ fn workflow(runner: &str, syntax: &str) {
         serde_json::from_slice(&fs::read(failed_dir.join("outcomes.json")).unwrap()).unwrap();
     let failed_run: Value =
         serde_json::from_slice(&fs::read(failed_dir.join("run.json")).unwrap()).unwrap();
-    assert_eq!(failed_out["summary"]["errors"], 1);
-    assert_eq!(failed_out["summary"]["killed"], 0);
-    assert!(failed_run["score"]["percentage"].is_null());
+    assert_eq!(failed_out["summary"]["errors"], u64::from(!caught));
+    assert_eq!(failed_out["summary"]["killed"], if caught { 2 } else { 0 });
+    assert_eq!(failed_run["score"]["percentage"].is_null(), !caught);
     fs::write(&test_path,format!("{import}\nimport * as c from '../src/numbers.{syntax}';\ntest('bounded hang',()=>{{while(c.checked()===0){{}}}});\n")).unwrap();
     let (_, timed_run, _, timed) = read(&run(
         &root,

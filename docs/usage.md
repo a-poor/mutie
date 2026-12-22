@@ -52,7 +52,8 @@ runner settings, output locations and score policies belong in config.
 
 ### Changed lines
 
-`--since REVISION` keeps only mutations that touch lines you've added or modified:
+`--since REVISION` keeps only mutations that touch lines you've added or modified, or the
+lines on either side of code you removed:
 
 ```sh
 mutie run --since main      # everything on this branch, committed or not
@@ -64,7 +65,13 @@ Mutie compares the working tree with the commit where `HEAD` diverged from the
 revision, so newer commits on `main` don't count as your changes. Staged, unstaged
 and untracked files are included; ignored files are not. A mutation spanning several
 lines is kept when any of them changed. Renamed files contribute only their edited
-lines. Deleting code leaves no new line to mutate, so a deletion alone selects nothing.
+lines.
+
+Some changes still need an occasional full run. Mutie can't mutate code that is gone:
+checking the lines around a removal may show that the area is poorly tested, but not
+whether the removed code mattered, and often nothing nearby can be mutated. Deleted
+files select nothing. Neither do tests you removed or weakened when the code they
+cover didn't change.
 
 The option works with every language and combines with `include`, `exclude`,
 `operators` and Rust `packages` from config. It needs `git`, a working tree and the
@@ -136,10 +143,8 @@ mutie check --lang js
 mutie run --lang go
 ```
 
-Each invocation still handles **one project through one runner**. The example
-illustrates directory selection, not general frontend compatibility: JSX/TSX,
-browser environments and JS package workspaces remain unsupported. Multiple
-projects of the same language and combined cross-language runs are not implemented.
+Each invocation still handles **one project through one runner**. Multiple projects of
+the same language and combined cross-language runs are not implemented.
 See [runner limits](runners.md).
 
 Precedence is built-in defaults, top-level config, language section, then the
@@ -156,7 +161,7 @@ These can appear at the top level or in a language section:
 
 | Setting | Default / meaning |
 | --- | --- |
-| `jobs` | `1`; mutation workers. JS/TS and Python currently require `1`. |
+| `jobs` | `1`; mutation workers. More can [slow Rust down](runners.md#rust-support). Node, Bun and Python currently require `1`. |
 | `timeout` | Automatic; seconds per mutation. |
 | `baseline_timeout` | `300`; seconds for baseline and tool discovery. |
 | `include`, `exclude` | Empty arrays; project-relative source globs. Exclusions win. |
@@ -184,7 +189,7 @@ refreshes that selection on focused reruns. Other runners require full-suite tes
 [rust]
 path = "."
 packages = ["core"] # workspace members to mutate; [] means all members
-build_cache = "worker" # the default; "fresh" rebuilds everything each time
+build_cache = "worker" # the default; "fresh" rebuilds everything, dependencies included
 
 [python]
 enabled = false
@@ -194,10 +199,10 @@ continue_on_error = 2 # optional; stop at this many verified candidate errors
 ```
 
 Rust always tests all supported workspace members, even when `packages` narrows
-mutation locations. By default each worker reuses its own compiled Cargo dependencies
-between mutations; local packages are always rebuilt and identity checks remain
-mandatory. `"fresh"` rebuilds dependencies too, which is slower but a useful
-cross-check for a surprising result.
+mutation locations. By default each worker keeps its build output between mutations and
+Cargo rebuilds only what changed, as it does when you edit a file. `"fresh"` builds
+everything from scratch for every mutation, which is slower but a useful cross-check for
+a surprising result.
 
 Python's executable is its pinned virtual-environment launcher. Mutie preserves
 that launcher symlink rather than resolving it to the base interpreter. Init does
@@ -206,10 +211,9 @@ verified Python candidate-error continuation; lifecycle, collection and process
 failures keep their strict classification and precedence.
 
 `[js]` covers JavaScript and TypeScript. Its `runner` is `"vitest"`, `"node"` or
-`"bun"`; omission permits unambiguous inference from audited package metadata.
-Package-manager installation and test-runner selection are independent. Arbitrary
-test commands, flags and unsupported runtime versions cannot be configured around
-inventory or failure-attribution checks.
+`"bun"`; if you leave it out, Mutie infers it from `package.json` when there is only one
+candidate. For Vitest, `args` replaces the arguments Mutie finds in your `test` script;
+see [which tests run](runners.md#which-tests-run).
 
 ## Presentation and CI
 

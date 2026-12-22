@@ -132,8 +132,9 @@ fn script_failures_and_limits_never_become_test_kills() {
             "error",
         ),
     ] {
+        // Cargo reruns a script only when something it declares has changed.
         let source = format!(
-            "let source = std::fs::read_to_string(\"src/lib.rs\").unwrap(); if source.contains(\"    false\") {{ {injected} }}"
+            "println!(\"cargo::rerun-if-changed=src/lib.rs\"); let source = std::fs::read_to_string(\"src/lib.rs\").unwrap(); if source.contains(\"    false\") {{ {injected} }}"
         );
         fs::write(
             &script,
@@ -165,7 +166,7 @@ fn script_failures_and_limits_never_become_test_kills() {
         fixture.preserved();
     }
     // Successful script execution with invalid generated Rust is a compiler failure.
-    let injection = "if std::fs::read_to_string(\"src/lib.rs\").unwrap().contains(\"    false\") { fs::write(out.join(\"generated.rs\"), \"compile_error!(\\\"bad generated Rust\\\");\").unwrap(); }";
+    let injection = "println!(\"cargo::rerun-if-changed=src/lib.rs\"); if std::fs::read_to_string(\"src/lib.rs\").unwrap().contains(\"    false\") { fs::write(out.join(\"generated.rs\"), \"compile_error!(\\\"bad generated Rust\\\");\").unwrap(); }";
     fs::write(
         &script,
         original.replace(

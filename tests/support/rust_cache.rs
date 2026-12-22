@@ -5,19 +5,16 @@ fn proxy(fixture: &Fixture) -> PathBuf {
     let bin = fixture.temp.path().join("cache-bin");
     fs::create_dir(&bin).unwrap();
     let path = bin.join("cargo");
-    // The optional cleanup bypass is a negative control: setting it makes the
-    // backdated mutant run stale binaries and this regression must fail.
     fs::write(
         &path,
         r#"#!/bin/sh
-if [ "$1" = clean ] && [ "$MUTIE_SKIP_PACKAGE_CLEAN" = yes ]; then exit 0; fi
+if [ "$1" = clean ]; then echo 'nothing should be cleaned' >&2; exit 9; fi
 if [ "$1" = test ]; then
   for arg in "$@"; do
     if [ "$arg" = --no-run ]; then
       if [ "$MUTIE_CACHE_BUILD_FAIL" = yes ] && sed -n '2p' src/flags.rs | grep -q false; then
         printf '\ncompile_error!("injected local build failure");\n' >> src/flags.rs
       fi
-      touch -t 200001010000 Cargo.toml Cargo.lock src/*.rs tests/*.rs
     fi
   done
 fi
@@ -52,7 +49,7 @@ fn artifacts(directory: &Path, logs: &Value) -> Vec<Value> {
 
 #[test]
 #[ignore = "runs real Cargo cache/restoration/parallel/rerun checks; opt-in to avoid recursive self-testing"]
-fn worker_cache_rebuilds_backdated_sources_and_tests_with_isolated_dependencies() {
+fn worker_cache_rebuilds_mutated_and_restored_code_but_not_dependencies() {
     let fixture = Fixture::new();
     let manifest = fixture.root.join("Cargo.toml");
     fs::write(
@@ -82,10 +79,30 @@ fn worker_cache_rebuilds_backdated_sources_and_tests_with_isolated_dependencies(
         &main,
         fs::read_to_string(&main).unwrap().replace(
             "fn main() {",
-            "fn main() {\n    let _ = flags::dependency_value();",
+            "mod program;\nfn main() {\n    let _ = (flags::dependency_value(), program::untested());",
         ),
     )
     .unwrap();
+    // Two crates, mutated in this order. Once lib.rs is restored, only its date tells
+    // Cargo to build it again: mutating program.rs doesn't. Every file starts out older
+    // than any build.
+    fs::write(
+        fixture.root.join("src/lib.rs"),
+        "pub fn shared() -> bool {\n    true\n}\n#[cfg(test)]\n#[test]\nfn shared_is_on() {\n    assert!(shared());\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.root.join("src/program.rs"),
+        "pub fn untested() -> bool {\n    true\n}\n",
+    )
+    .unwrap();
+    for file in files(&fixture.root).keys() {
+        let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        fs::File::open(fixture.root.join(file))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
     let bin = proxy(&fixture);
     let inputs = files(&fixture.root);
     let mut saved = None;
@@ -111,7 +128,7 @@ fn worker_cache_rebuilds_backdated_sources_and_tests_with_isolated_dependencies(
             .unwrap();
         assert_eq!(
             outcomes["summary"],
-            serde_json::json!({"killed":2,"missed":1,"timeout":0,"build_failed":0,"errors":0})
+            serde_json::json!({"killed":3,"missed":2,"timeout":0,"build_failed":0,"errors":0})
         );
         let mut by_worker = BTreeMap::<u64, String>::new();
         let mut warm = 0;
@@ -123,7 +140,12 @@ fn worker_cache_rebuilds_backdated_sources_and_tests_with_isolated_dependencies(
                 .unwrap();
             warm += usize::from(dependency["fresh"] == true);
             let target = dependency["filenames"][0].as_str().unwrap().to_owned();
-            assert_ne!(target, baseline_target, "worker reused baseline artifacts");
+            // The first worker carries on from the original build; others have their own.
+            assert_eq!(
+                target == baseline_target,
+                mode == "worker" && execution["worker"] == 1,
+                "{execution}"
+            );
             assert!(!prior_targets.contains(&target), "cache leaked across runs");
             if mode == "worker" {
                 let worker = execution["worker"].as_u64().unwrap();
@@ -131,7 +153,17 @@ fn worker_cache_rebuilds_backdated_sources_and_tests_with_isolated_dependencies(
                     assert_eq!(previous, target, "worker lost its dependency cache");
                 }
             }
-            for artifact in records.iter().filter(|v| v["target"]["name"] != "itoa") {
+            let kind = match execution["id"].as_u64().unwrap() {
+                4 => "lib",
+                _ => "bin",
+            };
+            let local: Vec<_> = records
+                .iter()
+                .filter(|v| v["target"]["name"] != "itoa")
+                .filter(|v| mode == "fresh" || v["target"]["kind"][0] == kind)
+                .collect();
+            assert!(!local.is_empty());
+            for artifact in local {
                 assert_eq!(
                     artifact["fresh"], false,
                     "local target was not rebuilt: {artifact}"
@@ -147,7 +179,7 @@ fn worker_cache_rebuilds_backdated_sources_and_tests_with_isolated_dependencies(
                     .len(),
                 by_worker.len()
             );
-            assert_eq!(warm, 3 - by_worker.len());
+            assert_eq!(warm, 5 - (by_worker.len() - 1));
             prior_targets.extend(by_worker.into_values());
         } else {
             assert_eq!(warm, 0);
@@ -172,6 +204,8 @@ fn worker_cache_rebuilds_backdated_sources_and_tests_with_isolated_dependencies(
     assert_eq!(outcomes["mutations"][0]["outcome"], "build_failed");
     assert_eq!(outcomes["mutations"][1]["outcome"], "killed");
     assert_eq!(outcomes["mutations"][2]["outcome"], "missed");
+    assert_eq!(outcomes["mutations"][3]["outcome"], "killed");
+    assert_eq!(outcomes["mutations"][4]["outcome"], "missed");
     assert_eq!(files(&fixture.root), inputs);
     fixture.preserved();
     let cli = fixture.root.join("tests/cli.rs");
@@ -192,6 +226,8 @@ fn worker_cache_rebuilds_backdated_sources_and_tests_with_isolated_dependencies(
             "worker",
             "--rerun-missed",
             source.to_str().unwrap(),
+            "--id",
+            "3",
             "--min-score",
             "100",
         ],

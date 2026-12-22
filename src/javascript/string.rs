@@ -1,7 +1,7 @@
 //! Ordinary string values only. Discovery never evaluates source text.
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
-fn value_context(node: Node<'_>) -> bool {
+fn value_context(node: Node<'_>, source: &str) -> bool {
     let mut expression = node;
     while let Some(parent) = expression.parent() {
         if parent.kind() != "parenthesized_expression" {
@@ -26,7 +26,10 @@ fn value_context(node: Node<'_>) -> bool {
                     | "import_attribute"
                     | "import_attributes"
                     | "template_string"
+                    | "import_require_clause"
             )
+            // A JSX attribute can't hold a parenthesized value.
+            || (parent.kind() == "jsx_attribute" && child.kind() == "string")
         {
             return false;
         }
@@ -40,7 +43,7 @@ fn value_context(node: Node<'_>) -> bool {
         if parent.kind() == "call_expression"
             && parent
                 .child_by_field_name("function")
-                .is_some_and(|n| n.kind() == "import")
+                .is_some_and(|n| n.kind() == "import" || &source[n.byte_range()] == "require")
         {
             return false;
         }
@@ -132,7 +135,7 @@ fn nonempty(token: &str) -> Option<bool> {
 }
 
 pub(super) fn replacement(node: Node<'_>, source: &str) -> Option<&'static str> {
-    if node.kind() != "string" || !value_context(node) {
+    if node.kind() != "string" || !value_context(node, source) {
         return None;
     }
     Some(if nonempty(&source[node.byte_range()])? {
@@ -142,19 +145,10 @@ pub(super) fn replacement(node: Node<'_>, source: &str) -> Option<&'static str> 
     })
 }
 
-pub(super) fn valid_replacement(original: &str, changed: &str, typescript: bool) -> bool {
+pub(super) fn valid_replacement(original: &str, changed: &str, syntax: super::Syntax) -> bool {
     let prefix = "const value = ";
     let source = format!("{prefix}{original};");
-    let mut parser = Parser::new();
-    let language = if typescript {
-        tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-    } else {
-        tree_sitter_javascript::LANGUAGE
-    };
-    if parser.set_language(&language.into()).is_err() {
-        return false;
-    }
-    let Ok(tree) = super::parse(&mut parser, &source) else {
+    let Ok(tree) = syntax.parse(&source) else {
         return false;
     };
     let Some(node) = tree

@@ -33,20 +33,20 @@ fn assignments_preserve_exact_statements_and_saved_operator_recipes() -> Result<
                 mutation.operator,
                 mutation.original(),
                 ";",
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             assert!(!valid_replacement(
                 Operator::CallRemove,
                 mutation.original(),
                 ";",
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             for changed in ["", "{}", "pass", "void 0", "; injected();"] {
                 assert!(!valid_replacement(
                     mutation.operator,
                     mutation.original(),
                     changed,
-                    syntax == "ts"
+                    Syntax::from_extension(syntax).unwrap()
                 ));
             }
             mutation.apply(root.path())?;
@@ -81,7 +81,12 @@ fn assignments_preserve_exact_statements_and_saved_operator_recipes() -> Result<
             "a.#x = 1;",
         ] {
             assert!(
-                !valid_replacement(Operator::AssignmentRemove, original, ";", syntax == "ts"),
+                !valid_replacement(
+                    Operator::AssignmentRemove,
+                    original,
+                    ";",
+                    Syntax::from_extension(syntax).unwrap()
+                ),
                 "{syntax}: {original}"
             );
         }
@@ -92,7 +97,12 @@ fn assignments_preserve_exact_statements_and_saved_operator_recipes() -> Result<
     )?;
     assert_eq!(mutations.len(), 3);
     for m in mutations {
-        assert!(valid_replacement(m.operator, m.original(), ";", true));
+        assert!(valid_replacement(
+            m.operator,
+            m.original(),
+            ";",
+            Syntax::TypeScript
+        ));
     }
     Ok(())
 }

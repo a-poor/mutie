@@ -64,13 +64,13 @@ fn numbers_have_one_exact_non_noop_recipe_and_exclude_syntax() -> Result<()> {
                 m.operator,
                 m.original(),
                 &m.replacement,
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             assert!(!valid_replacement(
                 Operator::ArithmeticReplace,
                 m.original(),
                 &m.replacement,
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             m.apply(root.path())?;
             assert_eq!(
@@ -109,7 +109,7 @@ fn numbers_have_one_exact_non_noop_recipe_and_exclude_syntax() -> Result<()> {
         "1n+1n",
     ] {
         assert!(
-            !valid_replacement(Operator::NumberReplace, original, "(0)", false),
+            !valid_replacement(Operator::NumberReplace, original, "(0)", Syntax::JavaScript),
             "{original}"
         );
     }
@@ -126,7 +126,7 @@ fn numbers_have_one_exact_non_noop_recipe_and_exclude_syntax() -> Result<()> {
             Operator::NumberReplace,
             original,
             wrong,
-            false
+            Syntax::JavaScript
         ));
     }
     Ok(())

@@ -487,43 +487,37 @@ impl LoadedReport {
             }
             if matches!(
                 run.language(),
-                crate::cli::Lang::Vitest | crate::cli::Lang::Bun
+                crate::cli::Lang::Vitest | crate::cli::Lang::Bun | crate::cli::Lang::Node
             ) {
+                let syntax = crate::javascript::Syntax::of(&mutation.file);
                 ensure!(
-                    crate::javascript::valid_replacement(
+                    syntax.is_some_and(|syntax| crate::javascript::valid_replacement(
                         mutation.operator,
                         &mutation.original,
                         &mutation.replacement,
-                        mutation.file.extension().and_then(|s| s.to_str()) == Some("ts")
-                    ) && matches!(
-                        mutation.file.extension().and_then(|s| s.to_str()),
-                        Some("js" | "ts")
-                    ),
+                        syntax,
+                    )),
                     "saved JavaScript/TypeScript mutation is outside the supported scope"
                 );
-            }
-            if run.language() == crate::cli::Lang::Bun {
+                let extension = mutation.file.extension().and_then(|s| s.to_str());
+                let declaration = mutation.file.to_string_lossy().ends_with(".d.ts");
                 ensure!(
-                    mutation.file.starts_with("src")
-                        && !mutation.file.to_string_lossy().ends_with(".d.ts"),
-                    "saved Bun mutation is outside the supported source scope"
-                );
-            }
-            if run.language() == crate::cli::Lang::Node {
-                ensure!(
-                    crate::javascript::valid_replacement(
-                        mutation.operator,
-                        &mutation.original,
-                        &mutation.replacement,
-                        mutation.file.extension().and_then(|s| s.to_str()) == Some("ts")
-                    ) && (mutation.file.extension().and_then(|s| s.to_str()) == Some("js")
-                        || (mutation.file.extension().and_then(|s| s.to_str()) == Some("ts")
-                            && !mutation.file.to_string_lossy().ends_with(".d.ts")
-                            && run
-                                .node_scope
-                                .as_ref()
-                                .is_some_and(|s| s.typescript.is_some()))),
-                    "saved Node mutation is outside the supported scope"
+                    match run.language() {
+                        crate::cli::Lang::Bun =>
+                            matches!(extension, Some("js" | "ts"))
+                                && mutation.file.starts_with("src")
+                                && !declaration,
+                        crate::cli::Lang::Node =>
+                            extension == Some("js")
+                                || (extension == Some("ts")
+                                    && !declaration
+                                    && run
+                                        .node_scope
+                                        .as_ref()
+                                        .is_some_and(|s| s.typescript.is_some())),
+                        _ => true,
+                    },
+                    "saved JavaScript/TypeScript mutation is outside the supported source scope"
                 );
             }
             let id = mutation.id;

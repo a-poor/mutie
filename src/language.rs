@@ -45,15 +45,7 @@ pub fn test_command(lang: Lang) -> Vec<&'static str> {
         Lang::Python => vec!["python", "<owned-observer>", "tests"],
         Lang::Bun => vec!["bun", "test", "--max-concurrency=1", "--no-install"],
         Lang::Node => vec!["node", "--test", "--test-concurrency=1", "test/*.test.js"],
-        Lang::Vitest => vec![
-            "node",
-            "node_modules/vitest/vitest.mjs",
-            "run",
-            "--config",
-            "<owned-config>",
-            "--configLoader",
-            "native",
-        ],
+        Lang::Vitest => vec!["node", crate::vitest::ENTRY, "run", "<project-arguments>"],
         Lang::Rust => std::iter::once("cargo")
             .chain(rust::TEST_ARGS.iter().copied())
             .collect(),
