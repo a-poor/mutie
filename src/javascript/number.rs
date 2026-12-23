@@ -1,5 +1,5 @@
 //! One value change per runtime literal; never evaluate source to discover it.
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 fn signed_number<'tree>(node: Node<'tree>, source: &str) -> Option<Node<'tree>> {
     if node.kind() != "unary_expression" {
@@ -107,19 +107,10 @@ pub(super) fn replacement(node: Node<'_>, source: &str) -> Option<&'static str> 
     })
 }
 
-pub(super) fn valid_replacement(original: &str, changed: &str, typescript: bool) -> bool {
+pub(super) fn valid_replacement(original: &str, changed: &str, syntax: super::Syntax) -> bool {
     let prefix = "const value = ";
     let source = format!("{prefix}{original};");
-    let mut parser = Parser::new();
-    let language = if typescript {
-        tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-    } else {
-        tree_sitter_javascript::LANGUAGE
-    };
-    if parser.set_language(&language.into()).is_err() {
-        return false;
-    }
-    let Ok(tree) = super::parse(&mut parser, &source) else {
+    let Ok(tree) = syntax.parse(&source) else {
         return false;
     };
     let Some(node) = tree

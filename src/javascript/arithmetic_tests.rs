@@ -30,13 +30,13 @@ fn arithmetic_spans_grouping_trivia_and_exact_saved_recipes() -> Result<()> {
                 m.operator,
                 m.original(),
                 &m.replacement,
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             assert!(!valid_replacement(
                 m.operator,
                 m.original(),
                 "a + b",
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             m.apply(root.path())?;
             let edited = fs::read_to_string(root.path().join(format!("src/math.{syntax}")))?;
@@ -62,7 +62,7 @@ fn arithmetic_spans_grouping_trivia_and_exact_saved_recipes() -> Result<()> {
             Operator::ArithmeticReplace,
             "a ** b",
             "((a) * (b))",
-            syntax == "ts"
+            Syntax::from_extension(syntax).unwrap()
         ));
     }
     Ok(())

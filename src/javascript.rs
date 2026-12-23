@@ -16,6 +16,42 @@ mod assignment;
 mod number;
 mod string;
 
+/// The grammar for a source file. Plain JavaScript also covers JSX.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Syntax {
+    JavaScript,
+    TypeScript,
+    Tsx,
+}
+
+impl Syntax {
+    pub fn of(path: &Path) -> Option<Self> {
+        Self::from_extension(path.extension()?.to_str()?)
+    }
+
+    fn from_extension(extension: &str) -> Option<Self> {
+        match extension {
+            "js" | "mjs" | "cjs" | "jsx" => Some(Self::JavaScript),
+            "ts" | "mts" | "cts" => Some(Self::TypeScript),
+            "tsx" => Some(Self::Tsx),
+            _ => None,
+        }
+    }
+
+    fn parse(self, source: &str) -> Result<tree_sitter::Tree> {
+        let mut parser = Parser::new();
+        parser.set_language(
+            &match self {
+                Self::JavaScript => tree_sitter_javascript::LANGUAGE,
+                Self::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+                Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX,
+            }
+            .into(),
+        )?;
+        parse(&mut parser, source)
+    }
+}
+
 pub struct Discovery {
     pub mutations: Vec<Mutation>,
     pub exclusions: Vec<String>,
@@ -193,13 +229,13 @@ pub fn valid_replacement(
     operator: Operator,
     original: &str,
     changed: &str,
-    typescript: bool,
+    syntax: Syntax,
 ) -> bool {
     if operator == Operator::NumberReplace {
-        return number::valid_replacement(original, changed, typescript);
+        return number::valid_replacement(original, changed, syntax);
     }
     if operator == Operator::StringReplace {
-        return string::valid_replacement(original, changed, typescript);
+        return string::valid_replacement(original, changed, syntax);
     }
     if let Some(expected) = replacement(operator, original) {
         return expected == changed;
@@ -208,16 +244,7 @@ pub fn valid_replacement(
         if changed != ";" {
             return false;
         }
-        let mut parser = Parser::new();
-        let language = if typescript {
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-        } else {
-            tree_sitter_javascript::LANGUAGE
-        };
-        if parser.set_language(&language.into()).is_err() {
-            return false;
-        }
-        let Ok(tree) = parse(&mut parser, original) else {
+        let Ok(tree) = syntax.parse(original) else {
             return false;
         };
         let mut cursor = tree.root_node().walk();
@@ -233,16 +260,7 @@ pub fn valid_replacement(
     if operator == Operator::LoopSkip {
         let prefix = "for (;";
         let source = format!("{prefix}{original};) {{}}");
-        let mut parser = Parser::new();
-        let language = if typescript {
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-        } else {
-            tree_sitter_javascript::LANGUAGE
-        };
-        if parser.set_language(&language.into()).is_err() {
-            return false;
-        }
-        let Ok(tree) = parse(&mut parser, &source) else {
+        let Ok(tree) = syntax.parse(&source) else {
             return false;
         };
         let Some(condition) = tree
@@ -262,16 +280,7 @@ pub fn valid_replacement(
     ) {
         let prefix = "if ";
         let source = format!("{prefix}{original} {{}} ");
-        let mut parser = Parser::new();
-        let language = if typescript {
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-        } else {
-            tree_sitter_javascript::LANGUAGE
-        };
-        if parser.set_language(&language.into()).is_err() {
-            return false;
-        }
-        let Ok(tree) = parse(&mut parser, &source) else {
+        let Ok(tree) = syntax.parse(&source) else {
             return false;
         };
         let Some(condition) = tree
@@ -293,16 +302,7 @@ pub fn valid_replacement(
     }
     let prefix = "const value = (\n";
     let source = format!("{prefix}{original}\n);");
-    let mut parser = Parser::new();
-    let language = if typescript {
-        tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-    } else {
-        tree_sitter_javascript::LANGUAGE
-    };
-    if parser.set_language(&language.into()).is_err() {
-        return false;
-    }
-    let Ok(tree) = parse(&mut parser, &source) else {
+    let Ok(tree) = syntax.parse(&source) else {
         return false;
     };
     let Some(node) = tree
@@ -360,6 +360,7 @@ pub fn parse(parser: &mut Parser, source: &str) -> Result<tree_sitter::Tree> {
     Ok(tree)
 }
 
+#[cfg(test)]
 pub fn discover(root: &Path, scope: &Scope, cancellation: &Cancellation) -> Result<Discovery> {
     discover_roots(root, &[PathBuf::from("src")], scope, cancellation, false)
 }
@@ -368,6 +369,126 @@ pub fn discover(root: &Path, scope: &Scope, cancellation: &Cancellation) -> Resu
 /// separate from the independently validated Node and Vitest discovery scopes.
 pub fn discover_bun(root: &Path, scope: &Scope, cancellation: &Cancellation) -> Result<Discovery> {
     discover_roots(root, &[PathBuf::from("src")], scope, cancellation, true)
+}
+
+/// Directories that hold tests, dependencies, build output or supporting material.
+const SUPPORTING: &[&str] = &[
+    "node_modules",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    "test",
+    "tests",
+    "e2e",
+    "fixtures",
+    "mocks",
+    "examples",
+    "example",
+    "samples",
+    "playground",
+    "docs",
+    "website",
+    "stories",
+    "scripts",
+    "bench",
+    "benchmark",
+    "benchmarks",
+];
+
+/// Find mutations in an ordinary project, including every package of a monorepo.
+/// A package with a `src` directory keeps its code there; otherwise all of it counts.
+/// `include` patterns can also reach code outside `src` and in supporting directories.
+pub fn discover_project(
+    root: &Path,
+    scope: &Scope,
+    cancellation: &Cancellation,
+) -> Result<Discovery> {
+    let mut files = Vec::new();
+    let mut exclusions = BTreeSet::new();
+    // Directories still to read, and whether files directly in them count.
+    let mut pending = vec![(PathBuf::new(), true)];
+    while let Some((directory, counts)) = pending.pop() {
+        let absolute = root.join(&directory);
+        let package = !directory.as_os_str().is_empty() && absolute.join("package.json").is_file();
+        let has_src = absolute.join("src").is_dir();
+        let counts = if directory.as_os_str().is_empty() || package {
+            !has_src
+        } else {
+            counts || directory.ends_with("src")
+        };
+        for entry in
+            fs::read_dir(&absolute).with_context(|| format!("reading {}", absolute.display()))?
+        {
+            cancellation.check()?;
+            let entry = entry?;
+            let path = directory.join(entry.file_name());
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                let skipped = name.starts_with('.')
+                    || matches!(name.as_str(), "node_modules" | "test" | "tests")
+                    || (name.starts_with("__") && name.ends_with("__"))
+                    || (!scope.selects() && SUPPORTING.contains(&name.as_str()));
+                if !skipped {
+                    pending.push((path, counts));
+                }
+            } else if kind.is_file()
+                && Syntax::of(&path).is_some()
+                && (counts || scope.selects())
+                && !supporting_file(&name)
+                && scope.matches(&path)
+            {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    let mut mutations = Vec::new();
+    for path in files {
+        cancellation.check()?;
+        let name = path.display().to_string();
+        // One unusual file must not stop the rest of the project from being tested.
+        let Ok(source) = fs::read_to_string(root.join(&path)) else {
+            exclusions.insert(format!("{name}: not readable as UTF-8 text"));
+            continue;
+        };
+        if generated(&source) {
+            exclusions.insert(format!("{name}: generated source"));
+            continue;
+        }
+        match scan(path, source, Rules::Any, cancellation) {
+            Ok(found) => mutations.extend(found),
+            Err(error) => {
+                cancellation.check()?;
+                exclusions.insert(format!("{name}: {}", error.root_cause()));
+            }
+        }
+    }
+    Ok(Discovery {
+        mutations: sorted(mutations),
+        exclusions: exclusions.into_iter().collect(),
+    })
+}
+
+/// Declarations, tests, tool configuration and minified bundles.
+fn supporting_file(name: &str) -> bool {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    stem.rsplit_once('.').is_some_and(|(_, kind)| {
+        matches!(
+            kind,
+            "d" | "test"
+                | "spec"
+                | "test-d"
+                | "bench"
+                | "stories"
+                | "story"
+                | "config"
+                | "workspace"
+                | "setup"
+                | "min"
+        )
+    })
 }
 
 pub(crate) fn discover_roots(
@@ -395,239 +516,28 @@ pub(crate) fn discover_roots(
         cancellation.check()?;
         let source = fs::read_to_string(root.join(&path))
             .with_context(|| format!("reading {}", path.display()))?;
-        if source
-            .lines()
-            .take_while(|l| l.trim().is_empty() || l.trim_start().starts_with("//"))
-            .any(|l| l.contains("@generated"))
-        {
+        if generated(&source) {
             exclusions.insert(format!("{}: generated source", path.display()));
             continue;
         }
-        let mut parser = Parser::new();
-        let language = if path.extension().is_some_and(|e| e == "ts") {
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-        } else {
-            tree_sitter_javascript::LANGUAGE
-        };
-        parser.set_language(&language.into())?;
-        let tree = parse(&mut parser, &source).with_context(|| {
-            format!(
-                "cannot parse {} in the supported JS/TS scope",
-                path.display()
-            )
-        })?;
-        let file = Arc::new(SourceFile {
+        mutations.extend(scan(
             path,
-            fingerprint: format!("sha256:{:x}", Sha256::digest(source.as_bytes())),
             source,
-        });
-        let mut pending = vec![tree.root_node()];
-        while let Some(node) = pending.pop() {
-            cancellation.check()?;
-            let kind = node.kind();
-            if allow_ambient && kind == "ambient_declaration" {
-                continue;
-            }
-            ensure!(
-                !matches!(
-                    kind,
-                    "decorator"
-                        | "jsx_element"
-                        | "jsx_self_closing_element"
-                        | "import_require_clause"
-                        | "export_assignment"
-                        | "internal_module"
-                        | "ambient_declaration"
-                        | "enum_declaration"
-                ),
-                "unsupported {kind} in {}",
-                file.path.display()
-            );
-            if matches!(kind, "import_statement" | "export_statement")
-                && let Some(source) = node.child_by_field_name("source")
-            {
-                let name = file.source[source.byte_range()].trim_matches(['\'', '"']);
-                ensure!(
-                    name != "vitest" && !name.starts_with("vitest/"),
-                    "in-source Vitest tests are unsupported: {}",
-                    file.path.display()
-                );
-                ensure!(
-                    !name.starts_with('/') && !name.starts_with("file:"),
-                    "absolute imports are unsupported: {}",
-                    file.path.display()
-                );
-            }
-            if kind == "call_expression"
-                && let Some(function) = node.child_by_field_name("function")
-            {
-                ensure!(
-                    &file.source[function.byte_range()] != "require",
-                    "CommonJS require is unsupported: {}",
-                    file.path.display()
-                );
-            }
-            if matches!(kind, "member_expression" | "subscript_expression") {
-                let object = node.child_by_field_name("object");
-                let property = node
-                    .child_by_field_name("property")
-                    .or_else(|| node.child_by_field_name("index"));
-                let object_text = object.map(|n| &file.source[n.byte_range()]);
-                let property_text =
-                    property.map(|n| file.source[n.byte_range()].trim_matches(['\'', '"']));
-                ensure!(
-                    object_text != Some("exports")
-                        && !(object_text == Some("module") && property_text == Some("exports"))
-                        && !(object.is_some_and(|n| n.kind() == "meta_property")
-                            && property_text == Some("vitest")),
-                    "unsupported module/test expression in {}",
-                    file.path.display()
-                );
-            }
-            if type_only(kind) {
-                continue;
-            }
-            if let Some(replacement) = number::replacement(node, &file.source) {
-                mutations.push(Mutation {
-                    file: file.clone(),
-                    operator: Operator::NumberReplace,
-                    range: node.byte_range(),
-                    replacement: replacement.into(),
-                    line: node.start_position().row + 1,
-                    column: node.start_position().column + 1,
-                    end_line: node.end_position().row + 1,
-                    end_column: node.end_position().column + 1,
-                });
-            }
-            if let Some(replacement) = string::replacement(node, &file.source) {
-                mutations.push(Mutation {
-                    file: file.clone(),
-                    operator: Operator::StringReplace,
-                    range: node.byte_range(),
-                    replacement: replacement.into(),
-                    line: node.start_position().row + 1,
-                    column: node.start_position().column + 1,
-                    end_line: node.end_position().row + 1,
-                    end_column: node.end_position().column + 1,
-                });
-            }
-            if matches!(kind, "true" | "false") {
-                let start = node.start_position();
-                let end = node.end_position();
-                mutations.push(Mutation {
-                    file: file.clone(),
-                    operator: Operator::BooleanFlip,
-                    range: node.byte_range(),
-                    replacement: if kind == "true" {
-                        "false".into()
-                    } else {
-                        "true".into()
-                    },
-                    line: start.row + 1,
-                    column: start.column + 1,
-                    end_line: end.row + 1,
-                    end_column: end.column + 1,
-                });
-            }
-            if kind == "binary_expression"
-                && let Some(token) = node.child_by_field_name("operator")
-            {
-                let original = &file.source[token.byte_range()];
-                for operator in [Operator::ComparisonInvert, Operator::ComparisonBoundary] {
-                    if let Some(replacement) = replacement(operator, original) {
-                        mutations.push(Mutation {
-                            file: file.clone(),
-                            operator,
-                            range: token.byte_range(),
-                            replacement: replacement.into(),
-                            line: token.start_position().row + 1,
-                            column: token.start_position().column + 1,
-                            end_line: token.end_position().row + 1,
-                            end_column: token.end_position().column + 1,
-                        });
-                    }
-                }
-            }
-            if removable_call(node) {
-                mutations.push(Mutation {
-                    file: file.clone(),
-                    operator: Operator::CallRemove,
-                    range: node.byte_range(),
-                    replacement: ";".into(),
-                    line: node.start_position().row + 1,
-                    column: node.start_position().column + 1,
-                    end_line: node.end_position().row + 1,
-                    end_column: node.end_position().column + 1,
-                });
-            }
-            if assignment::removable(node, &file.source) {
-                mutations.push(Mutation {
-                    file: file.clone(),
-                    operator: Operator::AssignmentRemove,
-                    range: node.byte_range(),
-                    replacement: ";".into(),
-                    line: node.start_position().row + 1,
-                    column: node.start_position().column + 1,
-                    end_line: node.end_position().row + 1,
-                    end_column: node.end_position().column + 1,
-                });
-            }
-            if matches!(kind, "while_statement" | "for_statement")
-                && let Some(condition) = node.child_by_field_name("condition")
-                && let Some(replacement) = loop_replacement(condition, &file.source)
-            {
-                mutations.push(Mutation {
-                    file: file.clone(),
-                    operator: Operator::LoopSkip,
-                    range: condition.byte_range(),
-                    replacement: replacement.into(),
-                    line: condition.start_position().row + 1,
-                    column: condition.start_position().column + 1,
-                    end_line: condition.end_position().row + 1,
-                    end_column: condition.end_position().column + 1,
-                });
-            }
-            if kind == "if_statement"
-                && let Some(condition) = node.child_by_field_name("condition")
-            {
-                for operator in [Operator::BranchForceTrue, Operator::BranchForceFalse] {
-                    if let Some(replacement) = branch_replacement(operator, condition, &file.source)
-                    {
-                        mutations.push(Mutation {
-                            file: file.clone(),
-                            operator,
-                            range: condition.byte_range(),
-                            replacement: replacement.into(),
-                            line: condition.start_position().row + 1,
-                            column: condition.start_position().column + 1,
-                            end_line: condition.end_position().row + 1,
-                            end_column: condition.end_position().column + 1,
-                        });
-                    }
-                }
-            }
-            for operator in [
-                Operator::LogicalSwap,
-                Operator::NegationRemove,
-                Operator::ArithmeticReplace,
-            ] {
-                if let Some(replacement) = expression_replacement(operator, node, &file.source) {
-                    mutations.push(Mutation {
-                        file: file.clone(),
-                        operator,
-                        range: node.byte_range(),
-                        replacement: replacement.into(),
-                        line: node.start_position().row + 1,
-                        column: node.start_position().column + 1,
-                        end_line: node.end_position().row + 1,
-                        end_column: node.end_position().column + 1,
-                    });
-                }
-            }
-            let mut cursor = node.walk();
-            pending.extend(node.named_children(&mut cursor));
-        }
+            if allow_ambient {
+                Rules::AuditedAmbient
+            } else {
+                Rules::Audited
+            },
+            cancellation,
+        )?);
     }
+    Ok(Discovery {
+        mutations: sorted(mutations),
+        exclusions: exclusions.into_iter().collect(),
+    })
+}
+
+fn sorted(mut mutations: Vec<Mutation>) -> Vec<Mutation> {
     mutations.sort_by(|a, b| {
         (&a.file.path, a.range.start, a.operator, a.range.end).cmp(&(
             &b.file.path,
@@ -636,10 +546,271 @@ pub(crate) fn discover_roots(
             b.range.end,
         ))
     });
-    Ok(Discovery {
-        mutations,
-        exclusions: exclusions.into_iter().collect(),
-    })
+    mutations
+}
+
+fn generated(source: &str) -> bool {
+    source
+        .lines()
+        .take_while(|l| l.trim().is_empty() || l.trim_start().starts_with("//"))
+        .any(|l| l.contains("@generated"))
+}
+
+/// What a runner accepts in a source file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rules {
+    /// Node and Bun reject syntax outside their validated scope.
+    Audited,
+    /// Bun also accepts TypeScript declarations that its transpiler erases.
+    AuditedAmbient,
+    /// Vitest runs whatever the project already runs.
+    Any,
+}
+
+fn scan(
+    path: PathBuf,
+    source: String,
+    rules: Rules,
+    cancellation: &Cancellation,
+) -> Result<Vec<Mutation>> {
+    let tree = Syntax::of(&path)
+        .context("not a JavaScript/TypeScript file")?
+        .parse(&source)
+        .with_context(|| {
+            format!(
+                "cannot parse {} in the supported JS/TS scope",
+                path.display()
+            )
+        })?;
+    let file = Arc::new(SourceFile {
+        path,
+        fingerprint: format!("sha256:{:x}", Sha256::digest(source.as_bytes())),
+        source,
+    });
+    let mut mutations = Vec::new();
+    let mut pending = vec![tree.root_node()];
+    while let Some(node) = pending.pop() {
+        cancellation.check()?;
+        let kind = node.kind();
+        if rules != Rules::Audited && kind == "ambient_declaration" {
+            continue;
+        }
+        if rules == Rules::Any {
+            // Tests written inside source files only run under Vitest.
+            if kind == "if_statement"
+                && node
+                    .child_by_field_name("condition")
+                    .is_some_and(|n| file.source[n.byte_range()].contains("import.meta.vitest"))
+            {
+                continue;
+            }
+        } else {
+            audit(node, &file)?;
+        }
+        if type_only(kind) {
+            continue;
+        }
+        if let Some(replacement) = number::replacement(node, &file.source) {
+            mutations.push(Mutation {
+                file: file.clone(),
+                operator: Operator::NumberReplace,
+                range: node.byte_range(),
+                replacement: replacement.into(),
+                line: node.start_position().row + 1,
+                column: node.start_position().column + 1,
+                end_line: node.end_position().row + 1,
+                end_column: node.end_position().column + 1,
+            });
+        }
+        if let Some(replacement) = string::replacement(node, &file.source) {
+            mutations.push(Mutation {
+                file: file.clone(),
+                operator: Operator::StringReplace,
+                range: node.byte_range(),
+                replacement: replacement.into(),
+                line: node.start_position().row + 1,
+                column: node.start_position().column + 1,
+                end_line: node.end_position().row + 1,
+                end_column: node.end_position().column + 1,
+            });
+        }
+        if matches!(kind, "true" | "false") {
+            let start = node.start_position();
+            let end = node.end_position();
+            mutations.push(Mutation {
+                file: file.clone(),
+                operator: Operator::BooleanFlip,
+                range: node.byte_range(),
+                replacement: if kind == "true" {
+                    "false".into()
+                } else {
+                    "true".into()
+                },
+                line: start.row + 1,
+                column: start.column + 1,
+                end_line: end.row + 1,
+                end_column: end.column + 1,
+            });
+        }
+        if kind == "binary_expression"
+            && let Some(token) = node.child_by_field_name("operator")
+        {
+            let original = &file.source[token.byte_range()];
+            for operator in [Operator::ComparisonInvert, Operator::ComparisonBoundary] {
+                if let Some(replacement) = replacement(operator, original) {
+                    mutations.push(Mutation {
+                        file: file.clone(),
+                        operator,
+                        range: token.byte_range(),
+                        replacement: replacement.into(),
+                        line: token.start_position().row + 1,
+                        column: token.start_position().column + 1,
+                        end_line: token.end_position().row + 1,
+                        end_column: token.end_position().column + 1,
+                    });
+                }
+            }
+        }
+        if removable_call(node) {
+            mutations.push(Mutation {
+                file: file.clone(),
+                operator: Operator::CallRemove,
+                range: node.byte_range(),
+                replacement: ";".into(),
+                line: node.start_position().row + 1,
+                column: node.start_position().column + 1,
+                end_line: node.end_position().row + 1,
+                end_column: node.end_position().column + 1,
+            });
+        }
+        if assignment::removable(node, &file.source) {
+            mutations.push(Mutation {
+                file: file.clone(),
+                operator: Operator::AssignmentRemove,
+                range: node.byte_range(),
+                replacement: ";".into(),
+                line: node.start_position().row + 1,
+                column: node.start_position().column + 1,
+                end_line: node.end_position().row + 1,
+                end_column: node.end_position().column + 1,
+            });
+        }
+        if matches!(kind, "while_statement" | "for_statement")
+            && let Some(condition) = node.child_by_field_name("condition")
+            && let Some(replacement) = loop_replacement(condition, &file.source)
+        {
+            mutations.push(Mutation {
+                file: file.clone(),
+                operator: Operator::LoopSkip,
+                range: condition.byte_range(),
+                replacement: replacement.into(),
+                line: condition.start_position().row + 1,
+                column: condition.start_position().column + 1,
+                end_line: condition.end_position().row + 1,
+                end_column: condition.end_position().column + 1,
+            });
+        }
+        if kind == "if_statement"
+            && let Some(condition) = node.child_by_field_name("condition")
+        {
+            for operator in [Operator::BranchForceTrue, Operator::BranchForceFalse] {
+                if let Some(replacement) = branch_replacement(operator, condition, &file.source) {
+                    mutations.push(Mutation {
+                        file: file.clone(),
+                        operator,
+                        range: condition.byte_range(),
+                        replacement: replacement.into(),
+                        line: condition.start_position().row + 1,
+                        column: condition.start_position().column + 1,
+                        end_line: condition.end_position().row + 1,
+                        end_column: condition.end_position().column + 1,
+                    });
+                }
+            }
+        }
+        for operator in [
+            Operator::LogicalSwap,
+            Operator::NegationRemove,
+            Operator::ArithmeticReplace,
+        ] {
+            if let Some(replacement) = expression_replacement(operator, node, &file.source) {
+                mutations.push(Mutation {
+                    file: file.clone(),
+                    operator,
+                    range: node.byte_range(),
+                    replacement: replacement.into(),
+                    line: node.start_position().row + 1,
+                    column: node.start_position().column + 1,
+                    end_line: node.end_position().row + 1,
+                    end_column: node.end_position().column + 1,
+                });
+            }
+        }
+        let mut cursor = node.walk();
+        pending.extend(node.named_children(&mut cursor));
+    }
+    Ok(mutations)
+}
+
+/// Reject syntax that the Node and Bun runners have not been validated with.
+fn audit(node: tree_sitter::Node<'_>, file: &SourceFile) -> Result<()> {
+    let kind = node.kind();
+    ensure!(
+        !matches!(
+            kind,
+            "decorator"
+                | "jsx_element"
+                | "jsx_self_closing_element"
+                | "import_require_clause"
+                | "export_assignment"
+                | "internal_module"
+                | "ambient_declaration"
+                | "enum_declaration"
+        ),
+        "unsupported {kind} in {}",
+        file.path.display()
+    );
+    if matches!(kind, "import_statement" | "export_statement")
+        && let Some(source) = node.child_by_field_name("source")
+    {
+        let name = file.source[source.byte_range()].trim_matches(['\'', '"']);
+        ensure!(
+            name != "vitest" && !name.starts_with("vitest/"),
+            "in-source Vitest tests are unsupported: {}",
+            file.path.display()
+        );
+        ensure!(
+            !name.starts_with('/') && !name.starts_with("file:"),
+            "absolute imports are unsupported: {}",
+            file.path.display()
+        );
+    }
+    if kind == "call_expression"
+        && let Some(function) = node.child_by_field_name("function")
+    {
+        ensure!(
+            &file.source[function.byte_range()] != "require",
+            "CommonJS require is unsupported: {}",
+            file.path.display()
+        );
+    }
+    if matches!(kind, "member_expression" | "subscript_expression") {
+        let object = node.child_by_field_name("object");
+        let property = node
+            .child_by_field_name("property")
+            .or_else(|| node.child_by_field_name("index"));
+        let object_text = object.map(|n| &file.source[n.byte_range()]);
+        let property_text = property.map(|n| file.source[n.byte_range()].trim_matches(['\'', '"']));
+        ensure!(
+            object_text != Some("exports")
+                && !(object_text == Some("module") && property_text == Some("exports"))
+                && !(object.is_some_and(|n| n.kind() == "meta_property")
+                    && property_text == Some("vitest")),
+            "unsupported module/test expression in {}",
+            file.path.display()
+        );
+    }
+    Ok(())
 }
 
 fn type_only(kind: &str) -> bool {
@@ -760,6 +931,146 @@ mod tests {
             &Scope::new(&[], &[]).unwrap(),
             &Cancellation::default(),
         )
+    }
+    fn project(files: &[(&str, &str)], include: &[&str]) -> (Vec<String>, Vec<String>) {
+        let dir = fixture(files);
+        let include: Vec<_> = include.iter().map(|s| s.to_string()).collect();
+        let found = discover_project(
+            dir.path(),
+            &Scope::new(&include, &[]).unwrap(),
+            &Cancellation::default(),
+        )
+        .unwrap();
+        let mut files: Vec<_> = found
+            .mutations
+            .iter()
+            .map(|m| m.file.path.display().to_string())
+            .collect();
+        files.dedup();
+        (files, found.exclusions)
+    }
+    #[test]
+    fn projects_find_their_own_code_and_skip_supporting_files() {
+        let on = "export const on = true;";
+        let files = [
+            ("package.json", "{}"),
+            ("vitest.config.ts", on),
+            ("src/a.ts", on),
+            ("src/b.tsx", on),
+            ("src/c.mjs", on),
+            ("src/deep/d.cts", on),
+            ("src/types.d.ts", on),
+            ("src/a.test.ts", on),
+            ("src/a.stories.tsx", on),
+            ("src/__tests__/helper.ts", on),
+            ("src/made.js", "// @generated\nexport const on = true;"),
+            ("src/view.vue", on),
+            ("tool.js", on),
+            ("lib/e.js", on),
+            ("scripts/release.js", on),
+            ("node_modules/dep/index.js", on),
+            (".hidden/a.js", on),
+            ("packages/one/package.json", "{}"),
+            ("packages/one/src/f.ts", on),
+            ("packages/one/tool.js", on),
+            ("packages/two/package.json", "{}"),
+            ("packages/two/index.js", on),
+            ("packages/two/lib/g.js", on),
+            ("packages/two/vite.config.js", on),
+        ];
+        let (found, exclusions) = project(&files, &[]);
+        assert_eq!(
+            found,
+            [
+                "packages/one/src/f.ts",
+                "packages/two/index.js",
+                "packages/two/lib/g.js",
+                "src/a.ts",
+                "src/b.tsx",
+                "src/c.mjs",
+                "src/deep/d.cts"
+            ]
+        );
+        assert_eq!(exclusions, ["src/made.js: generated source"]);
+        // Naming files reaches code that isn't in `src`, but never tests or packages.
+        let (found, _) = project(
+            &files,
+            &["*.js", "scripts/**", "node_modules/**", "src/**/*.test.ts"],
+        );
+        assert_eq!(found, ["scripts/release.js", "tool.js"]);
+        // Without a `src` directory, the whole package is its code.
+        let (found, _) = project(
+            &[("index.js", on), ("lib/a.js", on), ("test/b.js", on)],
+            &[],
+        );
+        assert_eq!(found, ["index.js", "lib/a.js"]);
+    }
+    #[test]
+    fn one_unusual_file_does_not_stop_the_rest_of_a_project() {
+        let (found, exclusions) = project(
+            &[
+                ("src/a.ts", "export const on = true;"),
+                ("src/b.ts", "export const = ;"),
+            ],
+            &[],
+        );
+        assert_eq!(found, ["src/a.ts"]);
+        assert_eq!(
+            exclusions,
+            ["src/b.ts: unsupported JavaScript/TypeScript syntax"]
+        );
+    }
+    #[test]
+    fn projects_accept_everyday_syntax_and_every_edit_still_parses() -> Result<()> {
+        for (name, source, expected) in [
+            (
+                "src/view.tsx",
+                r#"declare const flag: boolean;
+enum Kind { A = 1, B = "b" }
+@decorate("name") class Store { @observe() size = 2; }
+namespace Inner { export const on = true; }
+export const View = (p: { open: boolean }) => p.open && <p className="big" hidden={false}>text 5</p>;
+export const id = <T,>(x: T) => x as T;
+if (import.meta.vitest) { const { test } = import.meta.vitest; test("inside", () => true); }
+"#,
+                vec![
+                    "\"name\"",
+                    "2",
+                    "true",
+                    "p.open && <p className=\"big\" hidden={false}>text 5</p>",
+                    "false",
+                ],
+            ),
+            (
+                "src/view.jsx",
+                "const a = require('./a'); module.exports = () => <A b='c' d={!a} />;",
+                vec!["module.exports = () => <A b='c' d={!a} />;", "!a"],
+            ),
+            (
+                "src/old.cts",
+                "import a = require('./a'); export = a > 1;",
+                vec![">", ">", "1"],
+            ),
+        ] {
+            let dir = fixture(&[(name, source)]);
+            let found =
+                discover_project(dir.path(), &Scope::new(&[], &[])?, &Cancellation::default())?;
+            assert!(found.exclusions.is_empty(), "{:?}", found.exclusions);
+            let originals: Vec<_> = found.mutations.iter().map(|m| m.original()).collect();
+            assert_eq!(originals, expected, "{name}");
+            let syntax = Syntax::of(Path::new(name)).unwrap();
+            for m in found.mutations {
+                assert!(
+                    valid_replacement(m.operator, m.original(), &m.replacement, syntax),
+                    "{name}: {}",
+                    m.original()
+                );
+                m.apply(dir.path())?;
+                syntax.parse(&fs::read_to_string(dir.path().join(name))?)?;
+                fs::write(dir.path().join(name), source)?;
+            }
+        }
+        Ok(())
     }
     #[test]
     fn comparisons_use_exact_tokens_and_stable_operator_order_in_both_grammars() -> Result<()> {

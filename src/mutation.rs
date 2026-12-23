@@ -72,6 +72,11 @@ impl Scope {
         })
     }
 
+    /// Whether the user named the files to use.
+    pub(crate) fn selects(&self) -> bool {
+        !self.include.is_empty()
+    }
+
     pub(crate) fn matches(&self, path: &Path) -> bool {
         (self.include.is_empty() || self.include.is_match(path)) && !self.exclude.is_match(path)
     }

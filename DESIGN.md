@@ -62,14 +62,7 @@ live in an owned environment, including child Python commands. Pristine test
 selection binds skips, xfails and upstream marker deselection; thread, fixture and
 process-lifetime evidence remain independent of body assertions. Four stronger
 tests kill sampled survivors without changing the original failed reports.
-The [Vitest recipe extension](benchmarks/vitest-ufo.md) addresses unchanged UFO:
-an additional exact runner pair and pnpm version, implicit TypeScript layout,
-and bounded lint/typecheck prerequisites. Typechecker completion must include
-every selected type-test file, not just a successful compiler exit: source-only
-tsconfig inclusion can otherwise yield false passing labels. A supplemental owned
-config preserves original source checks, and a fresh compiler launcher/cache avoids
-copied package-manager paths and stale build information. Lint/type failures never
-supply body-failure evidence. Other runners' admission gaps remain open.
+Other runners' admission gaps remain open.
 
 `mutie init` now distinguishes language syntax, test runner, package manager
 and runtime version, infers only unambiguous choices, and supports explicit and
@@ -86,17 +79,14 @@ scope, and only an empty selection in that scope leaves `min_score` unevaluated.
 runner-option/operator-exclusion semantics. Exact-byte observers
 mean runner upgrades require attribution/regression validation, not just matching
 exit codes. The [package-manager audit](benchmarks/package-managers.md) separates
-npm/pnpm/Yarn/Bun installation validation from test-runner selection. Vitest now
-resolves its exact-byte worker through owned dependency ancestry and binds installed
-content to snapshots/reruns. Node/Bun retain declared development installations
+npm/pnpm/Yarn/Bun installation validation from test-runner selection. Node/Bun retain declared development installations
 without admitting runtime dependency imports. Vite+ installation delegation is
 separate from its unsupported bundled `vp test` runner; alternative linkers and
 workspaces still need their own acceptance.
 
 Ordinary Rust workspaces now use root-relative identities and per-member production
 inventories. `rust_packages` selects mutation members; execution explicitly tests
-all workspace members. Worker caches clean every local package to prevent stale
-internal-dependency results. Root/member manifests, lockfile, selection and toolchain
+all workspace members. Root/member manifests, lockfile, selection and toolchain
 bind focused reruns. [Workspace acceptance](benchmarks/rust-workspaces.md) supersedes
 historical workspace exclusions below. The subsequent build-script slice also
 supersedes historical project-build-script exclusions. Git dependencies, dev/test profiles,
@@ -248,7 +238,7 @@ Metadata describes targets, not a complete list of compiled Rust source files.
 documents the fields to inspect. Require package identity and all selected source
 paths to remain inside the snapshot, with no references back to the input tree.
 
-The test scope is `cargo test --locked --tests --no-fail-fast`, launched from the
+The test scope is `cargo test --locked --tests`, launched from the
 isolated package root. This includes the binary's unit tests and its integration
 tests, which must exercise that copy's binary through `CARGO_BIN_EXE_<name>`.
 It excludes ignored tests, doctests, examples, and benchmarks in the supported
@@ -363,20 +353,24 @@ settings; overriding only one is insufficient when both are configured. Give
 child commands owned `TMPDIR`/`TMP`/`TEMP` directories, and clean up only owned
 paths after all processes have exited, including timeout/interruption paths.
 
-The default `build_cache = "worker"` mode retains dependency artifacts in a
-`BuildCache` owned by each worker across jobs. The baseline remains fresh. Before
-every mutation build, invoke `cargo clean --locked --package PACKAGE` against
-that worker's owned directories from the restored workspace. Cargo removes the
-package outputs, including binary and test artifacts; registry dependencies stay
-available. No internal Cargo fingerprint paths or source timestamp assumptions
-are used. Incremental compilation stays disabled. Source workspaces still reset
-completely from the pristine snapshot before each mutation. Caches never cross
-worker or run boundaries and drop only after active work has drained.
+The default `build_cache = "worker"` mode relies on Cargo's own change detection, like a
+person editing the project. A worker keeps one copy and one `BuildCache` for the whole run.
+`Keep::Unchanged` resets that copy by comparing contents with the pristine snapshot and
+replacing only what differs. **Replaced files must be dated as edited now:** macOS clones
+keep the original date, and Cargo would then go on using what it built from the mutated
+file. This shows only when one crate is mutated after another, which is what the cache
+regression checks. The first worker takes over the copy and build output of the original,
+since compiled code can contain its path; other workers start with their own. Incremental
+compilation follows the project's settings. Caches never cross worker or run boundaries
+and drop only after active work has drained. `fresh` is the reference: a new copy and an
+empty build directory for every mutation.
 
-Cleanup, compilation and execution share a deadline, with one raw capture budget
-per invocation. Failed cleanup is a tool error, timed-out cleanup is a timeout,
-and neither starts compilation/tests. Preserve cleanup diagnostics alongside
-later phase output, including a compiler startup failure. Record the selected
+Until 2026-12-18 this mode ran `cargo clean` for every local package before each mutation,
+which recompiled everything without incremental compilation. The release evals compare
+answers with an independent incremental build; all 176 Rust answers agreed.
+
+Compilation and execution share a deadline, with one raw capture budget per invocation.
+Record the selected
 mode in effective configuration and the text summary. Reruns may select a
 different mode without changing mutation identity; `fresh` remains the reference
 for cross-checks. `worker` became the default after fixture, workspace and
@@ -411,13 +405,11 @@ preserved (Cargo/rustup also sets it when launching Mutie), and actual compiler
 and Cargo versions are saved. Do not claim general Cargo-config or custom-build
 support from these two examples.
 
-Fresh builds provide the reference for validating dependency reuse. The cache
-regression backdates source and test files before compilation, checks local
-targets rebuild while dependencies become fresh, and verifies restoration,
-parallel isolation, build-failure recovery and stronger-test reruns. Disabling
-package cleanup makes the regression fail with an incorrect kill. Cleanup
-failure, timeout and cancellation checks cover partial reports and owned paths.
-See `benchmarks/rust-build-cache.md` for the controlled Mutie comparison.
+Fresh builds provide the reference for validating reuse. The cache regression starts from
+old source files, mutates two crates in turn, and checks that mutated and restored code is
+rebuilt while dependencies aren't, with parallel isolation, build-failure recovery and
+stronger-test reruns. Letting restored files keep their date makes it fail with an
+incorrect kill. See `benchmarks/rust-build-cache.md` for the controlled Mutie comparison.
 The first Mutie sample filters to
 `src/score.rs` (two eligible boolean literals at the audited revision) while
 running the complete selected test scope. Broaden only after inspecting its
@@ -532,6 +524,14 @@ listing-only invocation performs discovery without running tests or saving a run
    copies otherwise.
 6. Save completed results as they arrive. Finalize the run after all workers have
    finished or a run-level failure/cancellation has been handled.
+
+An optional time limit counts from the start of the run. A worker starts a mutation
+only if the average time of finished mutations says it will end before the limit; until
+one finishes, any time left is enough. With a limit, checks alternate between files and spread through
+each one (bit-reversed positions), so stopping early still samples the whole change. IDs
+keep inventory order. Unstarted mutations become `not_checked`: a final state, outside
+the score and its denominator, in a run that still completes. A slow mutation can overrun
+the limit; stopping it would waste its build and leave no answer.
 
 The input source tree is never a mutation target. Temporary copies isolate
 repository state, not arbitrary filesystem access or external services used by
@@ -1565,89 +1565,29 @@ tuning and report-retention decisions require workload-specific evidence. The
 [subsequent go-cmp measurements](benchmarks/go-cmp-v0.7.0.md) cover a larger
 inventory and report; neither library run establishes general scaling claims.
 
-## Scoped Vitest support and remaining work
+## Vitest
 
-The [scope record](benchmarks/vitest-initial-scope.md) defines the planned first
-JavaScript/TypeScript runner: one ESM package, Node environment, pnpm dependencies,
-plain JS/TS and boolean flips. It selects a mixed-syntax fixture and Pathe as the
-real TypeScript project; Hyparquet later supplies independent JavaScript evidence.
-Direct runner baselines and twelve probes are scope evidence, not an adapter.
+Mutie runs the project's own Vitest, unmodified, with the project's configuration. It
+adds only options: stop at the first failure, no coverage, and a JSON results file
+outside the project.
 
-Preserve the existing built-in language boundary while introducing explicit runner
-and syntax identity in project/report data. Reuse execution, workspace, review and
-report machinery only where its invariants hold. In particular, a successful exit
-cannot become a miss without validated nonempty completion evidence, and pnpm
-links must remain inside independent workspace dependency copies. A small pinned
-reporter protocol must distinguish test failures from transform and infrastructure
-errors; test its failure modes before integrating outcome classification.
+An earlier adapter patched Vitest's internals to tell failures in a test body apart
+from failures in hooks and cleanup. That tied Mutie to exact Vitest, Vite, Node and
+package-manager versions and rejected all seven sampled public projects whose own
+tests passed. The distinction wasn't worth that: once the original code passes, any failed
+run shows that the tests noticed the mutation. Go and Rust already work this way.
 
-Project validation and deterministic JS/TS discovery now have a read-only
-`vitest-list` command, separate from the run/report pipeline. The
-[execution boundary](benchmarks/vitest-execution.md) now adds private bounded
-completion evidence, fresh isolated command workspaces and `vitest-check` baseline
-diagnostics. Validated completion outcomes/errors now pass through the shared
-command type and classifier, which requires evidence even after exit zero;
-shared baselines also use outcome classification. Adapter fixture probes cover
-mutation outcomes and cleanup through this boundary;
-explicit `--lang vitest` now connects serial full-suite mutation runs to the shared
-coordinator and saved reports. Runner/tool/config identity is persisted and checked
-before each command; package arguments are empty because the entire suite runs.
-See [CLI evidence](benchmarks/vitest-shared-runs.md). The next steps are
-worker-side lifecycle attribution and real-project usefulness/timing. The
-[lifecycle audit](benchmarks/vitest-lifecycle-attribution.md) demonstrates that
-reporter hook events alone miss fixture, around-hook and completion-callback
-failures; all can carry ordinary assertion errors. The isolated copy of the exact audited runner records per-test body-entry and
-failure-phase evidence in transported task metadata. Fixture resolution precedes
-body entry; cleanup and completion callbacks record separate lifecycle failures.
-Only a body failure without a lifecycle failure can count as a kill. Pending async
-assertions at body entry and post-body assertion-count failures remain ambiguous
-and are rejected. Passed and failed executed tests require an instrumentation
-marker. The reporter fingerprint covers both reporter and instrumentation source,
-so older saved runs require a fresh scan. Runner source mismatch aborts execution.
-File/worker fixture setup and teardown, nested hooks and concurrent body/cleanup
-mixtures now have adapter evidence, with scoped fixture CLI score checks.
-Cross-file fixture reuse, scoped teardown cancellation and parallel workers still
-need acceptance evidence. Vitest dismissal
-CRUD/check and CI policies now reuse shared review snapshots and score decisions;
-check performs source rediscovery without invoking Node/Vitest. Review never
-changes outcomes or raw scores. See [review evidence](benchmarks/vitest-dismissals.md).
-Focused Vitest reruns
-now reuse saved-ID/missed selection and exact fresh source matching, with saved
-package/lock/tool/reporter/config identity checked before the baseline. Tests may
-change independently; original reports are preserved. Browser exports include
-`--lang vitest`. See [rerun evidence](benchmarks/vitest-focused-reruns.md).
-The initial Pathe audit missed its coverage-only Vite config. Static recognition
-now accepts that original config without executing or merging it: coverage stays
-disabled in the generated private config. Only an import of `defineConfig` from
-`vitest/config` and an exported object containing `test.coverage.reporter` literal
-strings are accepted. Multiple configs, extra settings and executable expressions
-are rejected. Accepted files are fingerprinted in saved execution identity and
-checked across snapshot copying; edits invalidate reruns. See
-[config acceptance](benchmarks/vitest-coverage-config.md).
-No plugin abstraction, affected-test selection or persistent transform cache is
-part of this milestone. The [Pathe survivor review](benchmarks/vitest-pathe-survivors.md)
-completes the scoped TypeScript run/inspect/improve-tests/rerun milestone: both
-survivors expose observable differences and are killed by stronger tests.
-SUPPORT.md records both TypeScript and JavaScript as Validated within this scope.
-Hyparquet now supplies JavaScript discovery and isolated-baseline evidence with
-its original JavaScript-only NodeNext type-checking config; runtime TypeScript
-under NodeNext remains unsupported. The [JavaScript findings review](benchmarks/vitest-hyparquet-findings.md)
-adds 19 sampled mutations and two survivors killed by stronger tests. The
-[subsequent full inventory](benchmarks/vitest-hyparquet-full.md) attempts all 133
-candidates across explicit continuations: 89 kills, 41 survivors, two unhandled
-callback errors and one timeout. Failed reports retain unavailable scores; the
-combined inventory is not a synthesized full-project score. A test-only review
-kills 36 survivors and both error candidates in a 43-candidate rerun; four
-redundant scan settings and one unknown-operator policy case remain. Callback
-assertions are moved into awaited test bodies, preserving Mutie’s unhandled-error
-precedence. Node is now
-resolved through PATH once at startup (including focused reruns), then its saved
-absolute path is invoked for version/path revalidation before each command. Project
-and runner/config identity are still reloaded and compared; there is no fallback
-to PATH if the pinned executable fails. See [validation](benchmarks/vitest-node-reuse.md).
-Test-only phase instrumentation does not change the production runner or reports; broader
-execution and configuration scopes remain separate work. Existing Go/Rust compatibility and report reading remain required.
+A failed run counts as a catch only if Vitest finished and wrote its results. The
+exit code decides between caught and missed, because Vitest's `success` field stays
+true after an unhandled error. A file that fails with "Transform failed" means the
+mutation produced invalid code, which is a build failure.
 
+`node_modules` is moved, not copied, when a worker resets its workspace. Tool caches
+inside it are restored. This makes resets fast in large projects, at the cost that
+other changes a test makes there last until the worker finishes.
+
+Reruns require the same package, Node version, Vitest version, test command, lockfile
+and root configuration files as the saved run.
 
 ## Initial Node test-runner contract
 

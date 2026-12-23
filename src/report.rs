@@ -52,6 +52,20 @@ pub enum ExecutionState {
     Running,
     Completed,
     Interrupted,
+    /// Never started because the run's time limit was reached.
+    NotChecked,
+}
+
+impl ExecutionState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Interrupted => "interrupted",
+            Self::NotChecked => "not checked",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -149,6 +163,13 @@ pub struct Summary {
     pub timeout: usize,
     pub build_failed: usize,
     pub errors: usize,
+    /// Left for later by the time limit; part of the plan, not of the score.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub not_checked: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 impl Summary {
@@ -163,8 +184,14 @@ impl Summary {
         }
     }
 
+    /// Every mutation with a final state, including those the time limit left unchecked.
     pub fn total(&self) -> usize {
-        self.killed + self.missed + self.timeout + self.build_failed + self.errors
+        self.killed
+            + self.missed
+            + self.timeout
+            + self.build_failed
+            + self.errors
+            + self.not_checked
     }
 }
 
@@ -181,6 +208,9 @@ impl fmt::Display for Summary {
         )?;
         if self.errors > 0 {
             write!(f, ", {} errors", self.errors)?;
+        }
+        if self.not_checked > 0 {
+            write!(f, ", {} not checked (time limit)", self.not_checked)?;
         }
         Ok(())
     }

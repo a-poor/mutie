@@ -34,7 +34,7 @@ async fn adapter_matrix(job_counts: &[usize], modes: &[(bool, usize)]) -> Result
                 let root = root.clone();
                 tasks.spawn(async move {
                     let project = root.join(format!("project-{worker}"));
-                    let cache = cached.then(|| BuildCache::new("mutie".into())).transpose()?;
+                    let cache = cached.then(BuildCache::new).transpose()?;
                     for round in 0..rounds {
                         let label = format!("jobs-{jobs}-cached-{cached}-round-{round}-worker-{worker}");
                         let stem = root.join("logs").join(&label);

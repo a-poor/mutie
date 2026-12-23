@@ -487,43 +487,37 @@ impl LoadedReport {
             }
             if matches!(
                 run.language(),
-                crate::cli::Lang::Vitest | crate::cli::Lang::Bun
+                crate::cli::Lang::Vitest | crate::cli::Lang::Bun | crate::cli::Lang::Node
             ) {
+                let syntax = crate::javascript::Syntax::of(&mutation.file);
                 ensure!(
-                    crate::javascript::valid_replacement(
+                    syntax.is_some_and(|syntax| crate::javascript::valid_replacement(
                         mutation.operator,
                         &mutation.original,
                         &mutation.replacement,
-                        mutation.file.extension().and_then(|s| s.to_str()) == Some("ts")
-                    ) && matches!(
-                        mutation.file.extension().and_then(|s| s.to_str()),
-                        Some("js" | "ts")
-                    ),
+                        syntax,
+                    )),
                     "saved JavaScript/TypeScript mutation is outside the supported scope"
                 );
-            }
-            if run.language() == crate::cli::Lang::Bun {
+                let extension = mutation.file.extension().and_then(|s| s.to_str());
+                let declaration = mutation.file.to_string_lossy().ends_with(".d.ts");
                 ensure!(
-                    mutation.file.starts_with("src")
-                        && !mutation.file.to_string_lossy().ends_with(".d.ts"),
-                    "saved Bun mutation is outside the supported source scope"
-                );
-            }
-            if run.language() == crate::cli::Lang::Node {
-                ensure!(
-                    crate::javascript::valid_replacement(
-                        mutation.operator,
-                        &mutation.original,
-                        &mutation.replacement,
-                        mutation.file.extension().and_then(|s| s.to_str()) == Some("ts")
-                    ) && (mutation.file.extension().and_then(|s| s.to_str()) == Some("js")
-                        || (mutation.file.extension().and_then(|s| s.to_str()) == Some("ts")
-                            && !mutation.file.to_string_lossy().ends_with(".d.ts")
-                            && run
-                                .node_scope
-                                .as_ref()
-                                .is_some_and(|s| s.typescript.is_some()))),
-                    "saved Node mutation is outside the supported scope"
+                    match run.language() {
+                        crate::cli::Lang::Bun =>
+                            matches!(extension, Some("js" | "ts"))
+                                && mutation.file.starts_with("src")
+                                && !declaration,
+                        crate::cli::Lang::Node =>
+                            extension == Some("js")
+                                || (extension == Some("ts")
+                                    && !declaration
+                                    && run
+                                        .node_scope
+                                        .as_ref()
+                                        .is_some_and(|s| s.typescript.is_some())),
+                        _ => true,
+                    },
+                    "saved JavaScript/TypeScript mutation is outside the supported source scope"
                 );
             }
             let id = mutation.id;
@@ -585,12 +579,21 @@ impl LoadedReport {
                 matches!(
                     (execution.state, execution.outcome),
                     (ExecutionState::Completed, Some(_))
-                        | (ExecutionState::Pending | ExecutionState::Interrupted, None)
+                        | (
+                            ExecutionState::Pending
+                                | ExecutionState::Interrupted
+                                | ExecutionState::NotChecked,
+                            None
+                        )
                 ),
                 "mutation {id} has an inconsistent execution state/outcome"
             );
             ensure!(
-                run.status != RunStatus::Completed || execution.state == ExecutionState::Completed,
+                run.status != RunStatus::Completed
+                    || matches!(
+                        execution.state,
+                        ExecutionState::Completed | ExecutionState::NotChecked
+                    ),
                 "completed saved run contains unfinished mutation {id}"
             );
             ensure!(
@@ -616,6 +619,7 @@ impl LoadedReport {
                 inventory.complete,
                 executions.values().map(|execution| {
                     (
+                        execution.state,
                         execution.outcome,
                         inventory
                             .dismissals
@@ -880,7 +884,7 @@ pub(crate) fn fixture_with_score() -> tempfile::TempDir {
         report
             .executions
             .iter()
-            .map(|e| (e.outcome, report.dismissal(e.id).is_some())),
+            .map(|e| (e.state, e.outcome, report.dismissal(e.id).is_some())),
     );
     run["score_policy"] = serde_json::to_value(ScorePolicy::evaluate(
         Some("66.67".parse().unwrap()),
@@ -947,7 +951,7 @@ mod tests {
             ScoreScope::AllDiscovered,
             RunStatus::Completed,
             true,
-            [(Some(Outcome::Missed), false)],
+            [(ExecutionState::Completed, Some(Outcome::Missed), false)],
         );
         assert_eq!(expected.percentage, Some(0.0));
         let tolerance = 1e-12_f64;
@@ -998,7 +1002,10 @@ mod tests {
             ScoreScope::AllDiscovered,
             report.run.status,
             report.complete,
-            report.executions.iter().map(|e| (e.outcome, false)),
+            report
+                .executions
+                .iter()
+                .map(|e| (e.state, e.outcome, false)),
         );
         assert_eq!(score.percentage, None);
         update(temp.path(), "run.json", |run| {

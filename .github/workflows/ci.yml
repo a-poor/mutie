@@ -66,8 +66,13 @@ jobs:
             suite: compatibility
             bun: 1.4.4
           - adapter: Vitest
+            vitest: 4.1.9
           - adapter: Vitest
-            suite: compatibility
+            suite: oldest
+            vitest: 1.6.1
+          - adapter: Vitest
+            suite: newest
+            vitest: 5.1.2
           - adapter: Python
             suite: workflows
           - adapter: Python
@@ -113,34 +118,12 @@ jobs:
         with:
           python-version: 3.14.7
       - name: Prepare isolated Vitest fixture
-        if: matrix.adapter == 'Vitest' && matrix.suite != 'compatibility'
+        if: matrix.adapter == 'Vitest'
+        env:
+          VITEST: ${{ matrix.vitest }}
         run: |
-          npm install --global --prefix "$RUNNER_TEMP/mutie-tools" --ignore-scripts --no-audit --no-fund pnpm@11.10.0
-          export PATH="$RUNNER_TEMP/mutie-tools/bin:$PATH"
-          echo "$RUNNER_TEMP/mutie-tools/bin" >> "$GITHUB_PATH"
           cp -R tests/fixtures/vitest "$RUNNER_TEMP/mutie-vitest"
-          pnpm --dir "$RUNNER_TEMP/mutie-vitest" install --frozen-lockfile --ignore-scripts
-          echo "MUTIE_VITEST_FIXTURE=$RUNNER_TEMP/mutie-vitest" >> "$GITHUB_ENV"
-      - name: Prepare Vitest typecheck and older-runner fixtures
-        if: matrix.adapter == 'Vitest' && matrix.suite == 'compatibility'
-        run: |
-          npm install --global --prefix "$RUNNER_TEMP/mutie-tools" --ignore-scripts --no-audit --no-fund pnpm@10.33.2
-          export PATH="$RUNNER_TEMP/mutie-tools/bin:$PATH"
-          echo "$RUNNER_TEMP/mutie-tools/bin" >> "$GITHUB_PATH"
-          cp -R tests/fixtures/vitest-typecheck "$RUNNER_TEMP/mutie-vitest-typecheck"
-          pnpm --dir "$RUNNER_TEMP/mutie-vitest-typecheck" install --frozen-lockfile --ignore-scripts
-          echo "MUTIE_VITEST_RECIPE_FIXTURE=$RUNNER_TEMP/mutie-vitest-typecheck" >> "$GITHUB_ENV"
-          cp -R tests/fixtures/vitest "$RUNNER_TEMP/mutie-vitest"
-          cp -R "$RUNNER_TEMP/mutie-vitest-typecheck/node_modules" "$RUNNER_TEMP/mutie-vitest/node_modules"
-          cp "$RUNNER_TEMP/mutie-vitest-typecheck/pnpm-lock.yaml" "$RUNNER_TEMP/mutie-vitest/pnpm-lock.yaml"
-          node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from 'node:fs';
-          const root = process.env.RUNNER_TEMP;
-          const manifest = JSON.parse(readFileSync(`${root}/mutie-vitest-typecheck/package.json`, 'utf8'));
-          manifest.type = 'module';
-          manifest.scripts = { test: 'vitest run' };
-          writeFileSync(`${root}/mutie-vitest/package.json`, JSON.stringify(manifest));
-          JS
+          npm install --prefix "$RUNNER_TEMP/mutie-vitest" --save-dev --save-exact --ignore-scripts --no-audit --no-fund "vitest@$VITEST"
           echo "MUTIE_VITEST_FIXTURE=$RUNNER_TEMP/mutie-vitest" >> "$GITHUB_ENV"
       - name: Prepare isolated pytest environment
         if: matrix.adapter == 'Python'
@@ -176,6 +159,10 @@ jobs:
         if: matrix.adapter == 'Rust'
         run: |
           cargo test --locked --test rust_workflow build_scripts:: -- --ignored --test-threads=1
+      - name: Rust worker cache rebuilds changed code
+        if: matrix.adapter == 'Rust'
+        run: |
+          cargo test --locked --test rust_workflow cache:: -- --ignored --test-threads=1
       - name: Rust cancellation and descendant cleanup
         if: matrix.adapter == 'Rust'
         run: cargo test --locked --test rust_workflow rust_mutation_cancellation_preserves_partial_results_and_cleans_processes -- --ignored --exact
@@ -211,17 +198,11 @@ jobs:
       - name: Bun native outcomes and resource limits
         if: matrix.adapter == 'Bun'
         run: cargo test --locked --bin mutie bun::tests::real_ -- --ignored --test-threads=1 --skip real_composer_baseline_and_stronger_finding
-      - name: Vitest JS/TS reports, reruns, review and lifecycle failures
+      - name: Vitest reports, reruns, review, configuration and failures
         if: matrix.adapter == 'Vitest'
         run: cargo test --locked --test vitest_workflow -- --ignored --test-threads=1
-      - name: Vitest native outcomes, lifecycle and cleanup
-        if: matrix.adapter == 'Vitest'
-        run: cargo test --locked --bin mutie 'vitest::execution::' -- --ignored --test-threads=1 --skip real_feedback_phase_profile
-      - name: Vitest typechecker, lint prerequisites and execution identity
-        if: matrix.adapter == 'Vitest' && matrix.suite == 'compatibility'
-        run: cargo test --locked --bin mutie 'vitest::recipe_tests::' -- --ignored --test-threads=1
       - name: JS/TS assignment-removal and literal workflows
-        if: matrix.adapter == 'Node' || matrix.adapter == 'Bun' || (matrix.adapter == 'Vitest' && matrix.suite != 'compatibility')
+        if: matrix.adapter == 'Node' || matrix.adapter == 'Bun' || (matrix.adapter == 'Vitest' && matrix.suite == '')
         env:
           MUTIE_ADAPTER: ${{ matrix.adapter }}
         run: |

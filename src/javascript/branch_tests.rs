@@ -44,7 +44,7 @@ fn branches_preserve_condition_bytes_and_validate_exact_recipes() -> Result<()> 
                 m.operator,
                 m.original(),
                 &m.replacement,
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             for bad in [
                 "true",
@@ -57,7 +57,7 @@ fn branches_preserve_condition_bytes_and_validate_exact_recipes() -> Result<()> 
                     m.operator,
                     m.original(),
                     bad,
-                    syntax == "ts"
+                    Syntax::from_extension(syntax).unwrap()
                 ));
             }
             m.apply(root.path())?;
@@ -96,7 +96,7 @@ fn branches_preserve_condition_bytes_and_validate_exact_recipes() -> Result<()> 
                 Operator::BranchForceTrue,
                 original,
                 &format!("(true || {original})"),
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
         }
     }
@@ -115,7 +115,7 @@ fn branches_exclude_literal_conditions_loops_ternaries_and_types() -> Result<()>
             m.operator,
             m.original(),
             &m.replacement,
-            true
+            Syntax::TypeScript
         ));
     }
     Ok(())

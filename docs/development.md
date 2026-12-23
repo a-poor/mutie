@@ -24,16 +24,9 @@ and Go 1.27.2. Separate jobs run:
 - Bun 1.3.11 JavaScript and TypeScript workflows, review/policies, native outcomes,
   resource limits and descendant cleanup. A second matrix entry runs
   the same checks for Bun 1.4.4; see the [runtime audit](../benchmarks/bun-runtime-compatibility.md).
-- Vitest 4.1.9 JavaScript and TypeScript workflows, review/policies, lifecycle
-  attribution and cleanup, using Node 24.22.0 and the frozen pnpm 11.10.0 fixture.
-- A separate Vitest compatibility job is configured for 4.1.5 / Vite 8.0.10 /
-  pnpm 10.33.2, including the same runtime evidence controls plus lint/typecheck
-  completion and failure controls. Its frozen tools live in
-  `tests/fixtures/vitest-typecheck`; set `MUTIE_VITEST_RECIPE_FIXTURE` to an
-  installed temporary copy to run `vitest::recipe_tests::` with `--ignored`.
-  All ten jobs, including this compatibility job, passed in the
-  [first Linux run](https://github.com/a-poor/mutie/actions/runs/42740310729)
-  for `0d461c3`; see the [acceptance record](../benchmarks/vitest-ufo.md).
+- Vitest 1.6.1, 4.1.9 and 5.1.2 workflows on Node 24.22.0: JavaScript, TypeScript and
+  TSX, reports, reruns, review/policies, project configuration, parallel workers,
+  timeouts, and failures outside test bodies.
 - Scoped JS/TS assignment removal: independent scored workflows in each runner's
   job and paired native semantics on Node/Bun, including exact saved identities,
   constructor exclusions, stronger-test reruns, policy scores and lifecycle errors.

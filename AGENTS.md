@@ -3,8 +3,10 @@
 Project Cargo build scripts now run in owned copies/artifacts; see
 `benchmarks/rust-build-scripts.md`. `src/rust/build_script.rs` binds script paths,
 input files/modes, declared environment and generated output identity. Keep
-scripts/generated code outside discovery; clean all local packages before cached
-candidates. Stronger integration tests are allowed only with matching pristine
+scripts/generated code outside discovery. Worker caches rely on Cargo's own change
+detection: `Keep::Unchanged` puts back only changed files and dates them as edited now.
+Keep that date, the two-crate stale-build control in `tests/support/rust_cache.rs` and
+the `fresh` mode; this replaces every "clean local packages" rule below (2026-12-18). Stronger integration tests are allowed only with matching pristine
 build evidence. Preserve error/compile/timeout distinctions and descendant cleanup.
 Manifest profiles (including dev/test), lockfile-pinned git dependencies, multiple
 binaries, Cargo aliases, a root `rust-toolchain(.toml)` and explicit non-host target
@@ -31,12 +33,14 @@ command paths. Project directories are not positional arguments. Runner-specific
 Section presence enables a language, `enabled = false` disables it, and multiple
 enabled languages require `--lang` (one project per invocation). Configured paths
 are relative to the config file; source globs are relative to the selected project.
-Presentation/verbosity are invocation-only: automatic live output, `--plain`, or
+`time_limit`/`--time-limit` caps a run's wall time: a mutation starts only if it should
+end in time, checks alternate files, and the rest become `not_checked` in a completed run,
+outside the score (`rerun --unchecked`). Presentation/verbosity are invocation-only: automatic live output, `--plain`, or
 streaming `--json` for run/rerun. The two flags conflict; `--ui` was removed.
 Source/operator/policy/runner settings are config
 fields; jobs/timeout retain CLI overrides. The one invocation-only source filter is
-`--since REVISION` on run/list (`src/changes.rs`): added/modified lines relative to the
-merge base, including uncommitted and untracked files. Keep Git read-only, never run
+`--since REVISION` on run/list (`src/changes.rs`): added/modified lines and the neighbors
+of removed code relative to the merge base, including uncommitted and untracked files. Keep Git read-only, never run
 it in copies, keep full test suites, and keep its `changed` score scope separate:
 only an empty changed selection skips `min_score`. Rust `build_cache` defaults to
 `worker`; `fresh` is the cross-check. See `docs/usage.md` for migration.
@@ -102,32 +106,18 @@ Rust packages and scoped Vitest packages, plus a validated scoped JavaScript/nat
 - `src/javascript.rs` shares concrete boolean discovery with Vitest and Node.
   Literal NUL masking is parse-only, preserves byte offsets, and rejects NULs in
   executable code; source fingerprints and writes always use original bytes.
-- `src/vitest.rs` exposes read-only `vitest-list`; `vitest/project.rs` validates
-  pinned ESM/pnpm metadata and `vitest/discovery.rs` lists JS/TS boolean flips.
-  `vitest/config.rs` statically recognizes coverage-reporter-only configs without
-  executing them; fingerprint accepted files and reject all other config settings.
-  `vitest/execution.rs` and `vitest/protocol.rs` implement isolated commands and
-  strict completion evidence; `vitest-check` exposes baseline diagnostics. Explicit
-  `--lang vitest` connects serial full-suite runs to shared reports and scores.
-  Focused reruns validate saved source and execution identity; the browser exports
-  explicit runner commands. Dismissal CRUD/check and CI policies use the shared
-  source-identity and score machinery; `tests/support/vitest_dismissals.rs` and
-  `benchmarks/vitest-dismissals.md` record JS/TS review and policy acceptance.
-  `vitest/lifecycle.rs` instruments only an exact-hash isolated runner copy to
-  distinguish body failures from otherwise unreported lifecycle failures; see
-  `benchmarks/vitest-lifecycle-attribution.md`. Preserve the fail-closed byte
-  check and include instrumentation changes in execution identity. Ignored scoped
-  fixture regressions cover file/worker teardown, nested hooks and concurrent
-  body/cleanup mixtures; they do not establish cross-file fixture reuse.
-  Parallel workers remain unsupported. `benchmarks/vitest-focused-reruns.md`
-  records rerun acceptance.
-  `tests/vitest_workflow.rs` checks real scored CLI runs and saved failures; see
-  `benchmarks/vitest-shared-runs.md`. Real adapter and CLI tests are
-  ignored and require `MUTIE_VITEST_FIXTURE`; `benchmarks/vitest-execution.md`
-  records outcome/cleanup evidence and conservative hook limits.
-  `tests/vitest_preview.rs` covers the preview CLI;
-  `benchmarks/vitest-initial-scope.md` distinguishes direct probes, adapted Pathe
-  discovery and the remaining execution/configuration acceptance gates.
+- `src/vitest.rs` runs the project's own, unmodified Vitest (1.0 or later) with its own
+  configuration and classifies the JSON results; `vitest/script.rs` reads arguments from
+  the `test` script without running it, and `[js].args` replaces them. Once the original
+  passes, any finished failing run is a kill, including hooks, imports and unhandled
+  errors. Missing results, no tests or a signal are errors. Never patch Vitest or pin
+  Vitest, Vite, Node or package-manager versions. `javascript::discover_project` finds
+  JS/TS/JSX/TSX across monorepo packages and reports unparseable files as exclusions;
+  Node and Bun keep their audited syntax through `Rules`. Vitest allows parallel workers
+  and moves `node_modules` across workspace resets, restoring tool caches.
+  `tests/vitest_workflow.rs` runs real Vitest from `MUTIE_VITEST_FIXTURE`. This replaces
+  every Vitest pin, patch, lifecycle and package-manager rule elsewhere in this file;
+  those passages and `benchmarks/vitest-*.md` describe the old adapter.
 - `src/workspace.rs` manages isolated copies; `process.rs` handles subprocesses and timeouts.
   Its bounded process-group shutdown retries signals to catch racing forks;
   `benchmarks/process-reliability.md` records the regression evidence.
@@ -193,10 +183,6 @@ Rust packages and scoped Vitest packages, plus a validated scoped JavaScript/nat
   or cancellation assertions; see `benchmarks/process-readiness.md`. Remove the
   fixture's `go` symlink before replacing it for a startup-error control; never
   write through it to the system shell.
-- `tests/support/mock_node.rs` is an identity-only native mock compiled by the
-  Vitest preview fixtures. Preparation has a ten-second bound; response files
-  vary separately from its immutable executable. Preserve exact probe arguments,
-  pinned identity errors and the one-launcher-call assertion.
 - `tests/log_limits.rs` checks log retention, outcome preservation, complete
   discovery, reruns, noisy failures, signal cleanup, and source preservation.
 - `tests/capture_limits.rs` checks raw output budgets, overflow errors, baseline
@@ -447,10 +433,6 @@ Use Rust/Cargo and Go 1.24+ on `PATH`. Real Go tests also require a writable Go 
 - `cargo fmt --check` — check formatting; use `cargo fmt` to apply it.
 - `cargo clippy --all-targets -- -D warnings` — lint all targets.
 
-Vitest preview tests use macOS's `/usr/bin/tclsh` with private identity-only script
-data to avoid observed fresh Mach-O helper startup stalls; other Unix platforms
-retain the native Rust helper. The ten-second readiness limit and exact identity
-assertions remain unchanged. See `benchmarks/vitest-fixture-startup.md`.
 Cancellation/log-limit readiness failures now attempt bounded macOS stack
 sampling of their owned, unreaped CLI after the original deadline fails. Sampling
 denial does not suppress the failure; a deterministic negative control verifies

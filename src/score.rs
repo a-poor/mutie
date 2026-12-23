@@ -1,10 +1,11 @@
 //! Raw mutation scores and an independent CI threshold. Review decisions never
 //! change the numerator or denominator, and unfinished runs have no final score.
+//! Mutations a time limit left unchecked are reported beside the score, not in it.
 use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::report::{Outcome, RunStatus};
+use crate::report::{ExecutionState, Outcome, RunStatus};
 
 /// Hundredths of a percentage point; compare ratios using integers, not a
 /// rounded display percentage. Config/report serialization uses percentage units.
@@ -122,10 +123,16 @@ pub struct MutationScore {
     pub build_failed: usize,
     pub errors: usize,
     pub unfinished: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub not_checked: usize,
     /// Matched dismissals among killed/missed entries, still included in score.
     pub dismissed_in_score: usize,
     pub percentage: Option<f64>,
     pub unavailable_reason: Option<Unavailable>,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 impl MutationScore {
@@ -133,7 +140,7 @@ impl MutationScore {
         scope: ScoreScope,
         status: RunStatus,
         inventory_complete: bool,
-        executions: impl IntoIterator<Item = (Option<Outcome>, bool)>,
+        executions: impl IntoIterator<Item = (ExecutionState, Option<Outcome>, bool)>,
     ) -> Self {
         let mut score = Self {
             scope,
@@ -143,12 +150,14 @@ impl MutationScore {
             build_failed: 0,
             errors: 0,
             unfinished: 0,
+            not_checked: 0,
             dismissed_in_score: 0,
             percentage: None,
             unavailable_reason: None,
         };
-        for (outcome, dismissed) in executions {
+        for (state, outcome, dismissed) in executions {
             match outcome {
+                None if state == ExecutionState::NotChecked => score.not_checked += 1,
                 Some(Outcome::Killed) => score.killed += 1,
                 Some(Outcome::Missed) => score.missed += 1,
                 Some(Outcome::Timeout) => score.timeout += 1,
@@ -182,7 +191,13 @@ impl MutationScore {
     }
 
     fn is_empty(&self) -> bool {
-        self.killed + self.missed + self.timeout + self.build_failed + self.errors + self.unfinished
+        self.killed
+            + self.missed
+            + self.timeout
+            + self.build_failed
+            + self.errors
+            + self.unfinished
+            + self.not_checked
             == 0
     }
 
@@ -217,6 +232,12 @@ impl MutationScore {
             self.unfinished,
             self.dismissed_in_score,
         );
+        if self.not_checked > 0 {
+            text.push_str(&format!(
+                "Not checked: {} (time limit; score covers the rest)\n",
+                self.not_checked
+            ));
+        }
         if let Some(reason) = self.unavailable_reason {
             text.push_str(&format!("Unavailable: {reason}\n"));
         }
@@ -283,12 +304,21 @@ impl fmt::Display for ScorePolicy {
 mod tests {
     use super::*;
 
+    /// Completed when there is an outcome; otherwise interrupted.
+    fn state(outcome: Option<Outcome>) -> ExecutionState {
+        if outcome.is_some() {
+            ExecutionState::Completed
+        } else {
+            ExecutionState::Interrupted
+        }
+    }
+
     fn score(outcomes: &[Option<Outcome>]) -> MutationScore {
         MutationScore::calculate(
             ScoreScope::AllDiscovered,
             RunStatus::Completed,
             true,
-            outcomes.iter().map(|&o| (o, false)),
+            outcomes.iter().map(|&o| (state(o), o, false)),
         )
     }
 
@@ -328,7 +358,7 @@ mod tests {
                 Outcome::Timeout,
                 Outcome::BuildFailed,
             ]
-            .map(|o| (Some(o), true)),
+            .map(|o| (ExecutionState::Completed, Some(o), true)),
         );
         assert_eq!(score.percentage, Some(50.0));
         assert_eq!(
@@ -346,7 +376,9 @@ mod tests {
                 scope,
                 RunStatus::Completed,
                 true,
-                outcomes.iter().map(|&outcome| (Some(outcome), false)),
+                outcomes
+                    .iter()
+                    .map(|&outcome| (ExecutionState::Completed, Some(outcome), false)),
             );
             ScorePolicy::evaluate(minimum, &score).failed()
         };
@@ -381,7 +413,7 @@ mod tests {
                 ScoreScope::Rerun,
                 status,
                 true,
-                [(Some(Outcome::Killed), false)],
+                [(ExecutionState::Completed, Some(Outcome::Killed), false)],
             );
             assert_eq!(score.percentage, None);
             assert!(matches!(
@@ -398,6 +430,44 @@ mod tests {
     }
 
     #[test]
+    fn mutations_left_by_the_time_limit_stay_out_of_the_score() {
+        let score = MutationScore::calculate(
+            ScoreScope::Changed,
+            RunStatus::Completed,
+            true,
+            [
+                (ExecutionState::Completed, Some(Outcome::Killed), false),
+                (ExecutionState::Completed, Some(Outcome::Missed), false),
+                (ExecutionState::NotChecked, None, false),
+                (ExecutionState::NotChecked, None, false),
+            ],
+        );
+        assert_eq!((score.not_checked, score.unfinished), (2, 0));
+        assert_eq!(score.percentage, Some(50.0));
+        assert!(score.details().contains("Not checked: 2"));
+        let saved: MutationScore =
+            serde_json::from_slice(&serde_json::to_vec(&score).unwrap()).unwrap();
+        assert!(score.matches_saved(&saved));
+        // Older reports have no such field.
+        let mut old = serde_json::to_value(&score).unwrap();
+        old.as_object_mut().unwrap().remove("not_checked");
+        let old: MutationScore = serde_json::from_value(old).unwrap();
+        assert_eq!(old.not_checked, 0);
+        let nothing_checked = MutationScore::calculate(
+            ScoreScope::Changed,
+            RunStatus::Completed,
+            true,
+            [(ExecutionState::NotChecked, None, false)],
+        );
+        assert_eq!(
+            nothing_checked.unavailable_reason,
+            Some(Unavailable::NoScoredMutations)
+        );
+        // Something was selected but nothing checked: a minimum score can't pass.
+        assert!(ScorePolicy::evaluate(Some("0".parse().unwrap()), &nothing_checked).failed());
+    }
+
+    #[test]
     fn saved_score_percentages_round_trip_for_fractional_ratios() {
         for total in 1..100 {
             for killed in 0..=total {
@@ -407,6 +477,7 @@ mod tests {
                     true,
                     (0..total).map(|i| {
                         (
+                            ExecutionState::Completed,
                             Some(if i < killed {
                                 Outcome::Killed
                             } else {

@@ -39,13 +39,13 @@ fn logical_grouping_trivia_and_saved_recipes_are_exact() -> Result<()> {
                 m.operator,
                 m.original(),
                 &m.replacement,
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             assert!(!valid_replacement(
                 m.operator,
                 m.original(),
                 "arbitrary()",
-                syntax == "ts"
+                Syntax::from_extension(syntax).unwrap()
             ));
             m.apply(root.path())?;
             let edited = fs::read_to_string(root.path().join(format!("src/logic.{syntax}")))?;
@@ -65,13 +65,13 @@ fn logical_grouping_trivia_and_saved_recipes_are_exact() -> Result<()> {
             Operator::LogicalSwap,
             "a && b && c",
             "a || b && c",
-            syntax == "ts"
+            Syntax::from_extension(syntax).unwrap()
         ));
         assert!(!valid_replacement(
             Operator::NegationRemove,
             "!value",
             "value",
-            syntax == "ts"
+            Syntax::from_extension(syntax).unwrap()
         ));
     }
     Ok(())
@@ -88,7 +88,7 @@ fn runtime_not_is_distinct_from_typescript_assertions_and_other_operators() -> R
         found[0].operator,
         found[0].original(),
         &found[0].replacement,
-        true
+        Syntax::TypeScript
     ));
     for source in [
         "async function f(){ return !(await work()); }",
@@ -103,7 +103,7 @@ fn runtime_not_is_distinct_from_typescript_assertions_and_other_operators() -> R
                 found[0].operator,
                 found[0].original(),
                 &found[0].replacement,
-                false
+                Syntax::JavaScript
             ),
             "{source}"
         );
@@ -206,7 +206,7 @@ async fn native_logical_and_negation_semantics() -> Result<()> {
                     m.operator,
                     m.original(),
                     &m.replacement,
-                    syntax == "ts"
+                    Syntax::from_extension(syntax).unwrap()
                 ));
                 m.apply(root.path())?;
                 fs::write(root.path().join("package.json"), r#"{"type":"module"}"#)?;

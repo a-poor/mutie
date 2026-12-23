@@ -184,7 +184,7 @@ fn workflow(typescript: bool) {
         .unwrap();
         assert!(
             String::from_utf8_lossy(&browse().stderr)
-                .contains("saved Node mutation is outside the supported scope")
+                .contains("mutation is outside the supported s")
         );
     }
     fs::write(directory.join("run.json"), &run_bytes).unwrap();

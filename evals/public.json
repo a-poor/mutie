@@ -1,0 +1,479 @@
+{
+ "query": "stars:300..3000 pushed:>2026-09-01 size:<20000 archived:false",
+ "projects": [
+  {
+   "name": "1Password/typeshare",
+   "lang": "rust",
+   "url": "https://github.com/1Password/typeshare.git",
+   "commit": "7d3189c9cbca0003ee69b0ef22dd08a7b1f0deb5"
+  },
+  {
+   "name": "tinysearch/tinysearch",
+   "lang": "rust",
+   "url": "https://github.com/tinysearch/tinysearch.git",
+   "commit": "d6c92d5a62cec0a09cb153b4ec55365b20c5aa0b"
+  },
+  {
+   "name": "orhun/kmon",
+   "lang": "rust",
+   "url": "https://github.com/orhun/kmon.git",
+   "commit": "2ce6dcadf3ed1e419681050625952437b0e20cd2"
+  },
+  {
+   "name": "Avaneesh-Inamdar/Stream-Tube-Desktop",
+   "lang": "rust",
+   "url": "https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop.git",
+   "commit": "0d2435f680fdab078aab4e2c4e7e40e348a2b82d"
+  },
+  {
+   "name": "Rust-SDL2/rust-sdl2",
+   "lang": "rust",
+   "url": "https://github.com/Rust-SDL2/rust-sdl2.git",
+   "commit": "9db18c80549c7cacf17581c02bfeaf98785afbb6"
+  },
+  {
+   "name": "jnsahaj/lumen",
+   "lang": "rust",
+   "url": "https://github.com/jnsahaj/lumen.git",
+   "commit": "a8447c07577a58b4d5837803e50d9d54525cf3c7"
+  },
+  {
+   "name": "redbadger/crux",
+   "lang": "rust",
+   "url": "https://github.com/redbadger/crux.git",
+   "commit": "d7c7c4ba22889af74815fbc84c60a5bb348ef85a"
+  },
+  {
+   "name": "tokio-rs/loom",
+   "lang": "rust",
+   "url": "https://github.com/tokio-rs/loom.git",
+   "commit": "d450c264e138d1661721dd194d2dea1bca0e46cb"
+  },
+  {
+   "name": "Canop/dysk",
+   "lang": "rust",
+   "url": "https://github.com/Canop/dysk.git",
+   "commit": "8a7eb1f73f853d0774866d64ce95b8e957b0696c"
+  },
+  {
+   "name": "obi1kenobi/trustfall",
+   "lang": "rust",
+   "url": "https://github.com/obi1kenobi/trustfall.git",
+   "commit": "5040324f52b8384db0427935d8b15e409b3c7d2e"
+  },
+  {
+   "name": "spider-rs/spider",
+   "lang": "rust",
+   "url": "https://github.com/spider-rs/spider.git",
+   "commit": "3466a3900a4acb33d695d3c49d0f12e629586701"
+  },
+  {
+   "name": "sharkdp/numbat",
+   "lang": "rust",
+   "url": "https://github.com/sharkdp/numbat.git",
+   "commit": "e8abf32b975fb03d5a554f5e7141cd50ae63e88d"
+  },
+  {
+   "name": "redis/rueidis",
+   "lang": "go",
+   "url": "https://github.com/redis/rueidis.git",
+   "commit": "b9db7e8ad8ed68cae02e35b1cbbbd1f0f884d50a"
+  },
+  {
+   "name": "openclaw/wacli",
+   "lang": "go",
+   "url": "https://github.com/openclaw/wacli.git",
+   "commit": "78c5713a5283f366122e1a1aa810e72eb99b05b2"
+  },
+  {
+   "name": "mmcloughlin/avo",
+   "lang": "go",
+   "url": "https://github.com/mmcloughlin/avo.git",
+   "commit": "cc0637fccd57e0fdf04536cdfd820356682e0032"
+  },
+  {
+   "name": "F1bonacc1/process-compose",
+   "lang": "go",
+   "url": "https://github.com/F1bonacc1/process-compose.git",
+   "commit": "7c8445645019c3873a2d27fa95ed793b6db7c2cf"
+  },
+  {
+   "name": "golang/example",
+   "lang": "go",
+   "url": "https://github.com/golang/example.git",
+   "commit": "7f05d217867b2af52b0a28c6d1c91df97e1b5b39"
+  },
+  {
+   "name": "bootdotdev/bootdev",
+   "lang": "go",
+   "url": "https://github.com/bootdotdev/bootdev.git",
+   "commit": "b199e908cdc09dc7a333727d74ecef76a026c3e6"
+  },
+  {
+   "name": "rancher/local-path-provisioner",
+   "lang": "go",
+   "url": "https://github.com/rancher/local-path-provisioner.git",
+   "commit": "90d57f2ed8bf538d98ed51b27d94bcca0d8e2c46"
+  },
+  {
+   "name": "Telmate/terraform-provider-proxmox",
+   "lang": "go",
+   "url": "https://github.com/Telmate/terraform-provider-proxmox.git",
+   "commit": "a864b97abd1b9bfc97a602b5627783a422863aa0"
+  },
+  {
+   "name": "WireGuard/wireguard-windows",
+   "lang": "go",
+   "url": "https://github.com/WireGuard/wireguard-windows.git",
+   "commit": "6ece77bc487c8aa697e3c092197621c4f3e5ccb8"
+  },
+  {
+   "name": "appleboy/gin-jwt",
+   "lang": "go",
+   "url": "https://github.com/appleboy/gin-jwt.git",
+   "commit": "8a79581d96d50454a3ed9ba28649c21de11bc5e9"
+  },
+  {
+   "name": "avast/retry-go",
+   "lang": "go",
+   "url": "https://github.com/avast/retry-go.git",
+   "commit": "360fd4569c6de50e6da6cfd8832057de428cec15"
+  },
+  {
+   "name": "mikestefanello/pagoda",
+   "lang": "go",
+   "url": "https://github.com/mikestefanello/pagoda.git",
+   "commit": "b409a09614ff08b63caa6abb65a3f0d40dd5ea78"
+  },
+  {
+   "name": "sunsmarterjie/yolov12",
+   "lang": "python",
+   "url": "https://github.com/sunsmarterjie/yolov12.git",
+   "commit": "64d5ffc6db35a1bde446689ab8450ecd43475e00"
+  },
+  {
+   "name": "decoderesearch/circuit-tracer",
+   "lang": "python",
+   "url": "https://github.com/decoderesearch/circuit-tracer.git",
+   "commit": "61bb62fea3e1af47cb1a723a12057199ab1e7063"
+  },
+  {
+   "name": "wemake-services/wemake-python-styleguide",
+   "lang": "python",
+   "url": "https://github.com/wemake-services/wemake-python-styleguide.git",
+   "commit": "cd0fe3df049a0c4de486685bf0e379a86939a686"
+  },
+  {
+   "name": "Tecnativa/docker-socket-proxy",
+   "lang": "python",
+   "url": "https://github.com/Tecnativa/docker-socket-proxy.git",
+   "commit": "8dbf6078517214ecf8473f95edd3a9d1db7e5e38"
+  },
+  {
+   "name": "sahibzada-allahyar/Formal-Verification-RSI",
+   "lang": "python",
+   "url": "https://github.com/sahibzada-allahyar/Formal-Verification-RSI.git",
+   "commit": "7e6239114e8f26f489109dbaf05b4ff3e2665fe2"
+  },
+  {
+   "name": "TylerYep/torchinfo",
+   "lang": "python",
+   "url": "https://github.com/TylerYep/torchinfo.git",
+   "commit": "cf3591ef3d1420c8ae777ed619b411e31bcf2d10"
+  },
+  {
+   "name": "nunchux-ai/ComfyUI-nunchaku",
+   "lang": "python",
+   "url": "https://github.com/nunchux-ai/ComfyUI-nunchaku.git",
+   "commit": "b600f879a777fdef1466c362e850f7e8c31bf89a"
+  },
+  {
+   "name": "DLR-RM/rl-baselines3-zoo",
+   "lang": "python",
+   "url": "https://github.com/DLR-RM/rl-baselines3-zoo.git",
+   "commit": "d802099afb5ad62f75a0336e922416316162c07c"
+  },
+  {
+   "name": "explosion/thinc",
+   "lang": "python",
+   "url": "https://github.com/explosion/thinc.git",
+   "commit": "232e28ad6cd25686d77fb2d17592fe786d3580b3"
+  },
+  {
+   "name": "huggingface/nanotron",
+   "lang": "python",
+   "url": "https://github.com/huggingface/nanotron.git",
+   "commit": "a1d47c7ef0f2442a25871e9d5aa4105313d1c37a"
+  },
+  {
+   "name": "google-research/tabfm",
+   "lang": "python",
+   "url": "https://github.com/google-research/tabfm.git",
+   "commit": "81ce6b3a2f37531351d817458e5f84c894f7e0e9"
+  },
+  {
+   "name": "lmacken/pyrasite",
+   "lang": "python",
+   "url": "https://github.com/lmacken/pyrasite.git",
+   "commit": "dfc01f59b06f1d375b53f3e7342cf82584458e7a"
+  },
+  {
+   "name": "hindsightai/self-driving-agents",
+   "lang": "js",
+   "url": "https://github.com/hindsightai/self-driving-agents.git",
+   "commit": "9687e5864e7986a06f2aaf492221dd1d2934f91e"
+  },
+  {
+   "name": "jscottsmith/react-scroll-parallax",
+   "lang": "js",
+   "url": "https://github.com/jscottsmith/react-scroll-parallax.git",
+   "commit": "40369d10f1d1acadb3b5ac791b06ca606b803664"
+  },
+  {
+   "name": "0no-co/gql.tada",
+   "lang": "js",
+   "url": "https://github.com/0no-co/gql.tada.git",
+   "commit": "7e6a2f216f8020666db0cc9162e697e1af435a6f"
+  },
+  {
+   "name": "antfu/node-modules-inspector",
+   "lang": "js",
+   "url": "https://github.com/antfu/node-modules-inspector.git",
+   "commit": "602140fc629ce6279ffac18ab88c76f7b1c9cf46"
+  },
+  {
+   "name": "pionxzh/chatgpt-exporter",
+   "lang": "js",
+   "url": "https://github.com/pionxzh/chatgpt-exporter.git",
+   "commit": "84952cf52baef55e8d8d003650331edcfe1fcab2"
+  },
+  {
+   "name": "zenstackhq/zenstack",
+   "lang": "js",
+   "url": "https://github.com/zenstackhq/zenstack.git",
+   "commit": "7687836a95a150e04a6407ca40c6d57fb0687927"
+  },
+  {
+   "name": "alexreardon/memoize-one",
+   "lang": "js",
+   "url": "https://github.com/alexreardon/memoize-one.git",
+   "commit": "3782fcd9495508824c27898f57ffb072f286e956"
+  },
+  {
+   "name": "altcha-org/altcha",
+   "lang": "js",
+   "url": "https://github.com/altcha-org/altcha.git",
+   "commit": "9139b1d851633ee942743789724d8b849df6fc44"
+  },
+  {
+   "name": "dai-shi/use-context-selector",
+   "lang": "js",
+   "url": "https://github.com/dai-shi/use-context-selector.git",
+   "commit": "e32599cde23d240a790fae90416daed340b49a39"
+  },
+  {
+   "name": "honojs/honox",
+   "lang": "js",
+   "url": "https://github.com/honojs/honox.git",
+   "commit": "272d2fe88091bdb3584342b46aa28d60852ebfd3"
+  },
+  {
+   "name": "jsynowiec/node-typescript-boilerplate",
+   "lang": "js",
+   "url": "https://github.com/jsynowiec/node-typescript-boilerplate.git",
+   "commit": "0275c7a4a98c6e07af74307eb895e232a9c08490"
+  }
+ ],
+ "skipped": [
+  {
+   "name": "ooolabdev/ooosplat",
+   "lang": "rust",
+   "why": "no root Cargo.toml"
+  },
+  {
+   "name": "pop-os/pop",
+   "lang": "rust",
+   "why": "no root Cargo.toml"
+  },
+  {
+   "name": "pythops/impala",
+   "lang": "rust",
+   "why": "no tests"
+  },
+  {
+   "name": "VibiumDev/vibium",
+   "lang": "go",
+   "why": "no root go.mod"
+  },
+  {
+   "name": "apache/ossie",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "oauthlib/oauthlib",
+   "lang": "python",
+   "why": "no pytest suite"
+  },
+  {
+   "name": "TeamUltroid/Ultroid",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "OpenNSWM-Lab/FAROS",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "pingcap/autoflow",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "thewh1teagle/kokoro-onnx",
+   "lang": "python",
+   "why": "no pytest suite"
+  },
+  {
+   "name": "ArcSurge/Termius-Pro-zh_CN",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "binance/binance-connector-python",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "django-mptt/django-mptt",
+   "lang": "python",
+   "why": "no pytest suite"
+  },
+  {
+   "name": "Tiger3807861189/J-Space-Cognition-Suite",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "iscyy/YOLOAir",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "zakirkun/deep-eye",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "malinkang/weread2notion",
+   "lang": "python",
+   "why": "no pytest suite"
+  },
+  {
+   "name": "lissy93/portainer-templates",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "ahupp/python-magic",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "kayak/pypika",
+   "lang": "python",
+   "why": "no pytest suite"
+  },
+  {
+   "name": "niklasf/python-chess",
+   "lang": "python",
+   "why": "no pytest suite"
+  },
+  {
+   "name": "muellerberndt/mini-agi",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "Rion-Wu-tech/wechat-intelligence-hub",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "grantjenks/python-diskcache",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "tiangolo/uvicorn-gunicorn-fastapi-docker",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "oxylabs/how-to-scrape-google-trends",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "howie6879/owllook",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "osintbrazuca/osint-brazuca",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "rescuezilla/rescuezilla",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "smartHomeHub/SmartIR",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "tfranzel/drf-spectacular",
+   "lang": "python",
+   "why": "no pytest suite"
+  },
+  {
+   "name": "jherrodthomas/automotive-skills-suite",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "explorerhq/sql-explorer",
+   "lang": "python",
+   "why": "no root pyproject.toml"
+  },
+  {
+   "name": "zalify/easy-email-editor",
+   "lang": "js",
+   "why": "no supported test runner"
+  },
+  {
+   "name": "voidauth/voidauth",
+   "lang": "js",
+   "why": "no supported test runner"
+  },
+  {
+   "name": "simonwep/viselect",
+   "lang": "js",
+   "why": "no supported test runner"
+  },
+  {
+   "name": "gre/react-native-view-shot",
+   "lang": "js",
+   "why": "no supported test runner"
+  },
+  {
+   "name": "slackapi/bolt-js",
+   "lang": "js",
+   "why": "uses Node's test runner, which became experimental after sampling; its result is not counted"
+  }
+ ]
+}

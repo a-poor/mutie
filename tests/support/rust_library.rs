@@ -337,6 +337,15 @@ fn library_acceptance_cancellation_preserves_partial_reports_and_inputs() {
     for library_only in [true, false] {
         for baseline in [true, false] {
             let fixture = acceptance_fixture(library_only);
+            // Testing stops at the first failing program, so let only the gate notice.
+            let library = fixture.root.join("src/lib.rs");
+            let text = fs::read_to_string(&library).unwrap();
+            assert!(text.contains("assert!(super::enabled());"));
+            fs::write(
+                &library,
+                text.replace("assert!(super::enabled());", "super::enabled();"),
+            )
+            .unwrap();
             let tests = fixture.root.join("tests/api.rs");
             fs::write(
                 &tests,

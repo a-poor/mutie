@@ -1,6 +1,6 @@
 use crate::{
     changes::Changes,
-    cli::{Invocation, JsRunner, Lang, Language, RustBuildCache, TestScope, UiMode},
+    cli::{Invocation, JsRunner, Lang, Language, RustBuildCache, TestScope, TimeLimit, UiMode},
     mutation::{Mutation, Operator},
     rerun::{RerunFilter, RerunMode, RerunRequest},
     score::{MinimumScore, ScoreScope},
@@ -24,6 +24,7 @@ macro_rules! settings_table {
         struct $name {
             jobs: Option<NonZeroUsize>,
             timeout: Option<NonZeroU64>,
+            time_limit: Option<TimeLimit>,
             baseline_timeout: Option<NonZeroU64>,
             max_log_bytes: Option<NonZeroUsize>,
             max_capture_bytes: Option<NonZeroUsize>,
@@ -41,6 +42,7 @@ macro_rules! settings_table {
                 Settings {
                     jobs: self.jobs.clone(),
                     timeout: self.timeout.clone(),
+                    time_limit: self.time_limit.clone(),
                     baseline_timeout: self.baseline_timeout.clone(),
                     max_log_bytes: self.max_log_bytes.clone(),
                     max_capture_bytes: self.max_capture_bytes.clone(),
@@ -60,6 +62,7 @@ macro_rules! settings_table {
 struct Settings {
     jobs: Option<NonZeroUsize>,
     timeout: Option<NonZeroU64>,
+    time_limit: Option<TimeLimit>,
     baseline_timeout: Option<NonZeroU64>,
     max_log_bytes: Option<NonZeroUsize>,
     max_capture_bytes: Option<NonZeroUsize>,
@@ -76,6 +79,7 @@ impl Settings {
         Self {
             jobs: self.jobs.or(defaults.jobs),
             timeout: self.timeout.or(defaults.timeout),
+            time_limit: self.time_limit.or(defaults.time_limit),
             baseline_timeout: self.baseline_timeout.or(defaults.baseline_timeout),
             max_log_bytes: self.max_log_bytes.or(defaults.max_log_bytes),
             max_capture_bytes: self.max_capture_bytes.or(defaults.max_capture_bytes),
@@ -103,7 +107,8 @@ settings_table!(RustConfig { enabled: bool, path: PathBuf, packages: Vec<String>
 settings_table!(JsConfig {
     enabled: bool,
     path: PathBuf,
-    runner: JsRunner
+    runner: JsRunner,
+    args: Vec<String>
 });
 settings_table!(PythonConfig {
     enabled: bool,
@@ -142,6 +147,9 @@ pub struct RunConfig {
     pub rust_build_cache: RustBuildCache,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rust_packages: Vec<String>,
+    /// Replaces the arguments found in the project's `test` script.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub js_arguments: Option<Vec<String>>,
     pub jobs: NonZeroUsize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continue_on_error: Option<NonZeroUsize>,
@@ -154,6 +162,9 @@ pub struct RunConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since: Option<Changes>,
     pub timeout: Option<NonZeroU64>,
+    /// Wall time for the whole run; mutations that wouldn't fit are not checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_limit: Option<TimeLimit>,
     pub max_log_bytes: Option<NonZeroUsize>,
     pub max_capture_bytes: Option<NonZeroUsize>,
     pub baseline_timeout: NonZeroU64,
@@ -319,6 +330,8 @@ impl RunConfig {
                     filter: RerunFilter::new(
                         if cli.missed {
                             RerunMode::Missed
+                        } else if cli.unchecked {
+                            RerunMode::NotChecked
                         } else {
                             RerunMode::All
                         },
@@ -364,7 +377,17 @@ impl RunConfig {
             cli.metadata_only || lang != Lang::Python || python.is_some(),
             "Python requires [python].executable pointing to its pinned virtual-environment launcher"
         );
+        let js_arguments = file
+            .js
+            .as_ref()
+            .and_then(|v| v.args.clone())
+            .filter(|_| selected == Language::Js);
+        ensure!(
+            js_arguments.is_none() || lang == Lang::Vitest,
+            "[js].args is only supported for Vitest"
+        );
         let mut config = Self {
+            js_arguments,
             module_root: root,
             config_file,
             lang,
@@ -388,6 +411,7 @@ impl RunConfig {
                 .or(settings.jobs)
                 .unwrap_or(NonZeroUsize::new(1).unwrap()),
             timeout: cli.timeout.or(settings.timeout),
+            time_limit: cli.time_limit.or(settings.time_limit),
             baseline_timeout: settings
                 .baseline_timeout
                 .unwrap_or(NonZeroU64::new(300).unwrap()),
@@ -434,7 +458,7 @@ impl RunConfig {
                 "{runner} supports only full test scope"
             );
             ensure!(
-                config.jobs.get() == 1,
+                config.jobs.get() == 1 || config.lang == Lang::Vitest,
                 "{runner} currently supports only jobs = 1"
             );
             ensure!(
@@ -485,6 +509,7 @@ impl RunConfig {
         for (name, timeout) in [
             ("timeout", config.timeout),
             ("baseline_timeout", Some(config.baseline_timeout)),
+            ("time_limit", config.time_limit.map(TimeLimit::seconds)),
         ] {
             if let Some(seconds) = timeout {
                 ensure!(
@@ -701,6 +726,33 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn time_limits_come_from_settings_and_the_command_line() -> Result<()> {
+        let root = fixture("time_limit='20m'\n[go]\n");
+        assert_eq!(
+            resolve(root.path())?.time_limit,
+            Some("20m".parse().unwrap())
+        );
+        fs::write(
+            root.path().join("mutie.toml"),
+            "time_limit='20m'\n[go]\ntime_limit=90\n",
+        )?;
+        assert_eq!(
+            resolve(root.path())?.time_limit,
+            Some("90s".parse().unwrap())
+        );
+        let mut cli = invocation(None);
+        cli.time_limit = Some("5m".parse().unwrap());
+        let config = RunConfig::resolve_from(cli, root.path())?;
+        assert_eq!(config.time_limit, Some("5m".parse().unwrap()));
+        fs::write(root.path().join("mutie.toml"), "[go]\n")?;
+        assert_eq!(resolve(root.path())?.time_limit, None);
+        for bad in ["time_limit=0\n[go]\n", "time_limit='soon'\n[go]\n"] {
+            fs::write(root.path().join("mutie.toml"), bad)?;
+            assert!(resolve(root.path()).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+    #[test]
     fn section_presence_enabled_switch_and_explicit_selection() -> Result<()> {
         let root = fixture("[go]\n[rust]\npath='missing'\n");
         assert!(
@@ -821,7 +873,24 @@ mod tests {
         assert_eq!(resolve(root.path())?.lang, Lang::Node);
         fs::write(
             root.path().join("mutie.toml"),
-            "jobs=4\n[js]\nrunner='vitest'\n",
+            "jobs=4\n[js]\nrunner='vitest'\nargs=['--project', 'unit']\n",
+        )?;
+        let config = resolve(root.path())?;
+        assert_eq!((config.lang, config.jobs.get()), (Lang::Vitest, 4));
+        assert_eq!(config.js_arguments.unwrap(), ["--project", "unit"]);
+        fs::write(
+            root.path().join("mutie.toml"),
+            "[js]\nrunner='bun'\nargs=['unit']\n",
+        )?;
+        assert!(
+            resolve(root.path())
+                .unwrap_err()
+                .to_string()
+                .contains("only supported for Vitest")
+        );
+        fs::write(
+            root.path().join("mutie.toml"),
+            "jobs=4\n[js]\nrunner='node'\n",
         )?;
         assert!(
             resolve(root.path())

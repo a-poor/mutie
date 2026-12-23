@@ -166,7 +166,9 @@ fn workflow(runner: &str, syntax: &str) {
         runner,
         &["--rerun-missed", directory.to_str().unwrap(), "--id", "2"],
     );
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    // Vitest counts any failed run as a catch; Node and Bun require a failed test body.
+    let caught = runner == "vitest";
+    assert_eq!(output.status.code(), Some(i32::from(!caught)), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let failed = PathBuf::from(
         stdout
@@ -176,8 +178,8 @@ fn workflow(runner: &str, syntax: &str) {
     );
     let outcomes: Value =
         serde_json::from_slice(&fs::read(failed.join("outcomes.json")).unwrap()).unwrap();
-    assert_eq!(outcomes["summary"]["errors"], 1);
-    assert_eq!(outcomes["summary"]["killed"], 0);
+    assert_eq!(outcomes["summary"]["errors"], u64::from(!caught));
+    assert_eq!(outcomes["summary"]["killed"], u64::from(caught));
     assert_eq!(fs::read(&source_path).unwrap(), source.as_bytes());
 }
 #[test]

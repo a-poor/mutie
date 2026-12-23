@@ -40,6 +40,10 @@ checklist as work lands, checking items off after appropriate verification.
 
 ## Public release scope and goal sequence (2026-10-22)
 
+**Release gate (2026-12-17):** the [release evals](evals/README.md) decide readiness.
+Rust, Go and JS/TS must pass; Python ships labelled experimental. This replaces the
+requirement below that every language be a first-class target at first release.
+
 This is the current release direction and supersedes historical “next runner”
 priorities below. Target a substantial public release usable by other developers;
 it may remain `0.x`. No version bump is authorized by this roadmap. Go, Rust,
@@ -326,7 +330,21 @@ Split implementation goals by language/runner when acceptance becomes too large.
    layouts are now read, and CI pins 1.100.1.
    Everyday feedback follow-up: `--since REVISION` mutates only lines changed since
    a branch point in every language, and worker-local Cargo dependency reuse is the
-   default. [Usage](docs/usage.md#changed-lines) has the selection rules.
+   default. [Usage](docs/usage.md#changed-lines) has the selection rules. Lines beside
+   removed code are selected too: over 250 recent commits in 22 local projects this added
+   48 mutations to 11,683, in 14 commits. Other removals still have nothing nearby to mutate.
+   Vitest follow-up: the patched, version-pinned adapter is replaced by the project's own
+   unmodified Vitest (1.0 or later). In the public eval sample, 9 of the 9 projects whose
+   own tests pass now start; none did before. Any failed run counts as a kill once the
+   original passes. Lint and type-check steps beside Vitest in the `test` script don't run.
+   Rust speed follow-up: the first worker carries on from the original's build, Cargo alone
+   decides what to rebuild, and a run stops at the first failing test program. Replaying
+   saved commits in 8 local projects took 11–17% less time on the three slowest and 32–52%
+   less on the rest, with the same 84 answers. One worker stays the default: two were
+   slower on five of the eight, and unreliable project tests failed more often.
+   Time limit: `--time-limit`/`time_limit` starts a mutation only if it should end in time,
+   alternates files and spreads through each, and reports the rest as not checked in a
+   completed run; `rerun --unchecked` picks them up. Release evals still time full runs.
    Other runner/configuration gaps and broader project/platform evidence remain open.
 8. [ ] **Public release qualification and documentation.** Automate a documented
    macOS/Linux test matrix including real adapters and supported versions; verify

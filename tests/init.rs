@@ -125,19 +125,6 @@ fn init_defaults_to_current_directory_and_does_not_search_parents() {
         "invalid = true\n"
     );
 }
-#[test]
-fn unsupported_manager_is_actionable_and_never_writes() {
-    let root = tempfile::tempdir().unwrap();
-    fs::write(
-        root.path().join("package.json"),
-        r#"{"scripts":{"test":"vitest run"},"packageManager":"npm@11.0.0"}"#,
-    )
-    .unwrap();
-    let output = invoke(root.path(), &["--non-interactive"]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("not implemented"));
-    assert!(!root.path().join("mutie.toml").exists());
-}
 #[cfg(unix)]
 #[test]
 fn existing_symlink_is_never_followed_for_writing() {
@@ -225,7 +212,7 @@ fn python_launcher_symlink_is_preserved_and_not_executed() {
 
 #[test]
 fn package_managers_do_not_change_runner_selection_and_vite_plus_is_explicit() {
-    for manager in ["npm@11.19.1", "pnpm@11.10.0", "yarn@4.18.1", "bun@1.3.11"] {
+    for manager in ["npm@11.0.0", "pnpm@9.1.0", "yarn@4.18.1", "bun@1.3.11"] {
         let root = tempfile::tempdir().unwrap();
         let manifest = serde_json::json!({"name":"fixture","type":"module","packageManager":manager,"scripts":{"test":"vitest run"}});
         fs::write(

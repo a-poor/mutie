@@ -33,7 +33,13 @@ mod vitest;
 mod workspace;
 mod workspace_metrics;
 
-use std::{collections::VecDeque, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
@@ -45,7 +51,7 @@ use config::RunConfig;
 use coordinator::{Coordinator, Phase, RunEvent, WorkerPhase, WorkerProgress};
 use mutation::{Mutation, Scope};
 use report::{ExecutionState, MutationResult, Outcome, PolicyEvaluation, RunPlan};
-use workspace::Workspace;
+use workspace::{Keep, Workspace};
 use workspace_metrics::{WorkspaceKind, WorkspaceMeasurement};
 
 #[tokio::main]
@@ -75,6 +81,7 @@ async fn main() -> Result<ExitCode> {
             let mut invocation = cli::Invocation::run(args.run);
             invocation.rerun = Some(args.run_dir);
             invocation.missed = args.missed;
+            invocation.unchecked = args.unchecked;
             invocation.ids = args.id;
             invocation.list = args.dry_run;
             return run(RunConfig::resolve(invocation)?).await;
@@ -488,7 +495,13 @@ async fn execute(
         rust_project = Some(captured);
     }
     let vitest_scope = if config.lang == Lang::Vitest {
-        let identity = vitest::execution_scope(&snapshot.path(), cancellation).await?;
+        let identity = vitest::execution_scope(
+            &snapshot.path(),
+            config.js_arguments.as_deref(),
+            cancellation,
+        )
+        .await?;
+        coordinator.line(format!("Running tests with {}", identity.command()));
         coordinator.emit(RunEvent::VitestScope(&identity), cancellation)?;
         if let Some(selection) = &rerun {
             selection.validate_vitest_scope(&identity)?;
@@ -569,6 +582,11 @@ async fn execute(
     let mut timeout = config
         .timeout
         .map(|seconds| Duration::from_secs(seconds.get()));
+    // The first Rust worker carries on where the original was built and tested.
+    let mut first_worker = (None, None);
+    if config.rust_build_cache == cli::RustBuildCache::Worker && !config.list {
+        first_worker.1 = Some(rust::BuildCache::new()?);
+    }
     if !config.list {
         coordinator.emit(RunEvent::Phase(Phase::Baseline), cancellation)?;
         let baseline = Box::pin(language::test(
@@ -578,7 +596,7 @@ async fn execute(
             baseline_limit,
             config.max_log_bytes,
             config.max_capture_bytes,
-            None,
+            first_worker.1.as_ref(),
             rust_project.as_ref().map(|project| &project.scope),
             vitest_scope.as_ref(),
             node_scope.as_ref(),
@@ -649,9 +667,10 @@ async fn execute(
     } else {
         let source = snapshot.path();
         let reset_cancellation = cancellation.clone();
+        let keep = kept_between_runs(config.lang, config.rust_build_cache);
         let (result, measurement, baseline_workspace) = tokio::task::spawn_blocking(move || {
             let (result, measurement) =
-                baseline_workspace.reset_measured(&source, &reset_cancellation);
+                baseline_workspace.reset_measured(&source, keep, &reset_cancellation);
             (result, measurement, baseline_workspace)
         })
         .await
@@ -667,7 +686,11 @@ async fn execute(
         baseline_workspace
     };
     let (mutations, graph) = if let Some(project) = &mut rust_project {
-        drop(baseline_workspace);
+        if first_worker.1.is_some() {
+            first_worker.0 = Some(baseline_workspace);
+        } else {
+            drop(baseline_workspace);
+        }
         let source = snapshot.path();
         let entries = project.scope.entries();
         let packages = project.scope.package_directories();
@@ -715,7 +738,7 @@ async fn execute(
         } else if config.lang == Lang::Node {
             node::discover(&snapshot.path(), &scope, cancellation)?
         } else {
-            javascript::discover(&snapshot.path(), &scope, cancellation)?
+            vitest::discover(&snapshot.path(), &scope, cancellation)?
         };
         for exclusion in &found.exclusions {
             coordinator.line(format!("JavaScript discovery excluded {exclusion}"));
@@ -867,6 +890,9 @@ async fn execute(
     }
     let timeout = timeout.context("missing mutation timeout")?;
     let jobs = config.jobs.get().min(mutations.len());
+    let deadline = config
+        .time_limit
+        .map(|limit| coordinator.state.started + limit.duration());
     dismissals.select(&mutations);
     coordinator.emit(RunEvent::Phase(Phase::Inventory), cancellation)?;
     coordinator.emit(
@@ -886,16 +912,17 @@ async fn execute(
     }
     coordinator.emit(RunEvent::Phase(Phase::Mutations), cancellation)?;
     coordinator.line(format!(
-        "Running {jobs} worker(s), {:.2}s timeout per mutation",
-        timeout.as_secs_f64()
+        "Running {jobs} worker(s), {:.2}s timeout per mutation{}",
+        timeout.as_secs_f64(),
+        config
+            .time_limit
+            .map(|limit| format!(", {limit} time limit for the run"))
+            .unwrap_or_default()
     ));
     let context = WorkerContext {
         lang: config.lang,
         continue_on_error: config.continue_on_error,
-        rust_cache_package: rust_project
-            .as_ref()
-            .filter(|_| config.rust_build_cache == cli::RustBuildCache::Worker)
-            .map(|project| project.scope.package.clone()),
+        rust_build_cache: config.rust_build_cache,
         rust_scope: rust_project.map(|project| Arc::new(project.scope)),
         vitest_scope: vitest_scope.map(Arc::new),
         node_scope: node_scope.map(Arc::new),
@@ -908,7 +935,15 @@ async fn execute(
         max_capture_bytes: config.max_capture_bytes,
         cancellation: cancellation.clone(),
     };
-    run_workers(context, mutations, jobs, coordinator).await
+    run_workers(
+        context,
+        mutations,
+        jobs,
+        first_worker,
+        deadline,
+        coordinator,
+    )
+    .await
 }
 
 #[derive(Clone)]
@@ -919,7 +954,7 @@ struct WorkerContext {
     python_scope: Option<Arc<python::ExecutionScope>>,
     lang: Lang,
     continue_on_error: Option<std::num::NonZeroUsize>,
-    rust_cache_package: Option<String>,
+    rust_build_cache: cli::RustBuildCache,
     rust_scope: Option<Arc<rust::ExecutionScope>>,
     snapshot: Arc<Workspace>,
     test_packages: Arc<Vec<Vec<String>>>,
@@ -970,8 +1005,11 @@ impl WorkerJob {
             tokio::task::spawn_blocking(move || {
                 let (result, measurement) = match workspace {
                     Some(workspace) => {
-                        let (result, measurement) = workspace
-                            .reset_measured(&context.snapshot.path(), &context.cancellation);
+                        let (result, measurement) = workspace.reset_measured(
+                            &context.snapshot.path(),
+                            kept_between_runs(context.lang, context.rust_build_cache),
+                            &context.cancellation,
+                        );
                         (result.map(|()| workspace), measurement)
                     }
                     None => Workspace::create_measured(
@@ -1005,20 +1043,15 @@ impl WorkerJob {
                         phase: WorkerPhase::Running,
                     })
                     .await;
-                let cache_ready = if cache.is_none() {
-                    context
-                        .rust_cache_package
-                        .as_ref()
-                        .map(|package| {
-                            rust::BuildCache::new(package.clone()).map(|new| cache = Some(new))
-                        })
-                        .transpose()
-                } else {
-                    Ok(None)
-                };
+                let cache_ready =
+                    if cache.is_none() && context.rust_build_cache == cli::RustBuildCache::Worker {
+                        rust::BuildCache::new().map(|new| cache = Some(new))
+                    } else {
+                        Ok(())
+                    };
                 match cache_ready {
                     Err(error) => Err(error),
-                    Ok(_) => {
+                    Ok(()) => {
                         Box::pin(language::test(
                             context.lang,
                             &workspace.as_ref().unwrap().path(),
@@ -1109,31 +1142,120 @@ impl WorkerJob {
     }
 }
 
+/// Cargo decides what to rebuild from file dates, so its worker copies are restored in
+/// place. Installed JavaScript packages are too large to copy every time.
+fn kept_between_runs(lang: Lang, build_cache: cli::RustBuildCache) -> Keep {
+    match (lang, build_cache) {
+        (Lang::Vitest, _) => Keep::Packages,
+        (Lang::Rust, cli::RustBuildCache::Worker) => Keep::Unchanged,
+        _ => Keep::Nothing,
+    }
+}
+
+/// The order of checks under a time limit: one mutation from each file in turn, and
+/// within a file a spread from top to bottom, so stopping early still samples everything.
+fn spread_order<K: PartialEq>(files: &[K]) -> Vec<usize> {
+    let mut groups: Vec<(&K, Vec<usize>)> = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        match groups.iter_mut().find(|(key, _)| *key == file) {
+            Some((_, indices)) => indices.push(index),
+            None => groups.push((file, vec![index])),
+        }
+    }
+    for (_, indices) in &mut groups {
+        // Bit-reversed positions: first, middle, quarters, eighths and so on.
+        let bits = indices.len().next_power_of_two().trailing_zeros();
+        let spread = |position: usize| match bits {
+            0 => 0,
+            bits => position.reverse_bits() >> (usize::BITS - bits),
+        };
+        let mut positions: Vec<usize> = (0..indices.len()).collect();
+        positions.sort_unstable_by_key(|&position| spread(position));
+        *indices = positions
+            .into_iter()
+            .map(|position| indices[position])
+            .collect();
+    }
+    let mut order = Vec::with_capacity(files.len());
+    for round in 0.. {
+        let before = order.len();
+        order.extend(groups.iter().filter_map(|(_, indices)| indices.get(round)));
+        if order.len() == before {
+            break;
+        }
+    }
+    order
+}
+
+/// Average wall time of finished mutations, to predict whether the next fits in time.
+#[derive(Default)]
+struct Pace {
+    total: Duration,
+    count: u32,
+}
+
+impl Pace {
+    fn add(&mut self, elapsed: Duration) {
+        self.total += elapsed;
+        self.count += 1;
+    }
+
+    fn estimate(&self) -> Duration {
+        self.total.checked_div(self.count).unwrap_or_default()
+    }
+}
+
 async fn run_workers(
     context: WorkerContext,
     mutations: Vec<Mutation>,
     jobs: usize,
+    first_worker: (Option<Workspace>, Option<rust::BuildCache>),
+    deadline: Option<Instant>,
     coordinator: &mut Coordinator,
 ) -> Result<()> {
     let mut workers = JoinSet::new();
     let (progress, mut progress_events) = mpsc::channel(jobs.saturating_mul(2).clamp(1, 256));
     let mut available: VecDeque<_> = (1..=jobs).map(|worker| (worker, None, None)).collect();
+    if let Some(first) = available.front_mut() {
+        (first.1, first.2) = first_worker;
+    }
     let mut next = 0;
     let mut failure = None;
     let mut candidate_errors = 0usize;
     let mut deferred_error = None;
     let total = mutations.len();
+    // IDs keep inventory order; only the order of checks changes under a time limit.
+    let order: Vec<usize> = if deadline.is_some() {
+        spread_order(&mutations.iter().map(|m| &m.file.path).collect::<Vec<_>>())
+    } else {
+        (0..total).collect()
+    };
+    let mut started_at = HashMap::new();
+    let mut pace = Pace::default();
+    let mut out_of_time = false;
     loop {
-        while failure.is_none() && !context.cancellation.is_cancelled() && next < total {
+        while failure.is_none()
+            && !out_of_time
+            && !context.cancellation.is_cancelled()
+            && next < total
+        {
             let Some((worker, workspace, cache)) = available.pop_front() else {
                 break;
             };
-            let id = next + 1;
+            // Start a mutation only if it should finish before the limit.
+            if deadline.is_some_and(|deadline| Instant::now() + pace.estimate() > deadline) {
+                available.push_front((worker, workspace, cache));
+                out_of_time = true;
+                break;
+            }
+            let index = order[next];
+            let id = index + 1;
+            started_at.insert(id, Instant::now());
             if let Err(error) = coordinator.emit(
                 RunEvent::Started {
                     id,
                     worker,
-                    mutation: &mutations[next],
+                    mutation: &mutations[index],
                 },
                 &context.cancellation,
             ) {
@@ -1146,7 +1268,7 @@ async fn run_workers(
                     context: context.clone(),
                     id,
                     worker,
-                    mutation: mutations[next].clone(),
+                    mutation: mutations[index].clone(),
                     workspace,
                     cache,
                     progress: progress.clone(),
@@ -1179,6 +1301,9 @@ async fn run_workers(
                 preparation,
             }) => {
                 available.push_back((worker, workspace, cache));
+                if let Some(started) = started_at.remove(&result.id) {
+                    pace.add(started.elapsed());
+                }
                 let measured = if let Some((kind, measurement)) = preparation {
                     coordinator.emit(
                         RunEvent::Workspace {
@@ -1234,6 +1359,11 @@ async fn run_workers(
         return Err(error);
     }
     context.cancellation.check()?;
+    if next < total {
+        let mut left: Vec<usize> = order[next..].iter().map(|index| index + 1).collect();
+        left.sort_unstable();
+        coordinator.emit(RunEvent::NotChecked(&left), &context.cancellation)?;
+    }
     ensure!(
         coordinator.state.summary.total() == total,
         "workers did not report every mutation"
@@ -1248,6 +1378,20 @@ async fn run_workers(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spread_order_alternates_files_and_covers_each_file_from_end_to_end() {
+        let files = ["a", "a", "a", "a", "a", "b", "b", "c"];
+        let order = super::spread_order(&files);
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..files.len()).collect::<Vec<_>>());
+        // One from each file first, then a's far half before its neighbours.
+        assert_eq!(order[..3], [0, 5, 7]);
+        assert_eq!(order, [0, 5, 7, 4, 6, 2, 1, 3]);
+        assert_eq!(super::spread_order::<&str>(&[]), Vec::<usize>::new());
+        assert_eq!(super::spread_order(&["x"]), [0]);
+    }
+
     use super::*;
     use std::fs;
 

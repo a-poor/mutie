@@ -11,7 +11,7 @@ use crate::{
     cancellation::Cancellation,
     identity::MutationIdentity,
     mutation::{Mutation, Operator},
-    report::{Outcome, RunStatus},
+    report::{ExecutionState, Outcome, RunStatus},
     report_reader::{LoadedReport, SavedMutation},
 };
 
@@ -20,6 +20,7 @@ use crate::{
 pub enum RerunMode {
     All,
     Missed,
+    NotChecked,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -52,6 +53,7 @@ impl RerunFilter {
         let mut text = match self.selection {
             RerunMode::All => "all saved mutations",
             RerunMode::Missed => "completed missed mutations",
+            RerunMode::NotChecked => "mutations the time limit left unchecked",
         }
         .to_owned();
         if !self.source_ids.is_empty() {
@@ -129,10 +131,14 @@ impl RerunSelection {
             report.complete,
             "saved run has an incomplete mutation inventory"
         );
-        let missed: HashSet<_> = report
+        let chosen: HashSet<_> = report
             .executions
             .iter()
-            .filter(|execution| execution.outcome == Some(Outcome::Missed))
+            .filter(|execution| match filter.selection {
+                RerunMode::All => true,
+                RerunMode::Missed => execution.outcome == Some(Outcome::Missed),
+                RerunMode::NotChecked => execution.state == ExecutionState::NotChecked,
+            })
             .map(|execution| execution.id)
             .collect();
         // Validate against the whole inventory before intersecting filters.
@@ -159,7 +165,7 @@ impl RerunSelection {
             targets: report
                 .mutations
                 .into_iter()
-                .filter(|m| filter.selection == RerunMode::All || missed.contains(&m.id))
+                .filter(|m| filter.selection == RerunMode::All || chosen.contains(&m.id))
                 .filter(|m| filter.source_ids.is_empty() || filter.source_ids.contains(&m.id))
                 .filter(|m| filter.operators.is_empty() || filter.operators.contains(&m.operator))
                 .collect(),

@@ -455,6 +455,20 @@ impl SavedReport {
         self.flush()
     }
 
+    /// Marks mutations the time limit left unstarted, with one report write.
+    pub fn not_checked(&mut self, ids: &[usize]) -> Result<()> {
+        for &id in ids {
+            let execution = self.execution_mut(id)?;
+            ensure!(
+                execution.state == ExecutionState::Pending,
+                "mutation {id} already started"
+            );
+            execution.state = ExecutionState::NotChecked;
+        }
+        self.outcomes.summary.not_checked += ids.len();
+        self.flush()
+    }
+
     pub fn record(&mut self, result: &MutationResult) -> Result<()> {
         ensure!(
             self.execution_mut(result.id)?.state == ExecutionState::Running,
@@ -506,11 +520,10 @@ impl SavedReport {
         if status == RunStatus::Completed {
             ensure!(
                 self.inventory.complete
-                    && self
-                        .outcomes
-                        .mutations
-                        .iter()
-                        .all(|item| item.state == ExecutionState::Completed),
+                    && self.outcomes.mutations.iter().all(|item| matches!(
+                        item.state,
+                        ExecutionState::Completed | ExecutionState::NotChecked
+                    )),
                 "cannot complete a run with unfinished mutations"
             );
         }
@@ -583,6 +596,7 @@ impl SavedReport {
             self.inventory.complete,
             self.outcomes.mutations.iter().map(|execution| {
                 (
+                    execution.state,
                     execution.outcome,
                     self.inventory
                         .dismissals
@@ -711,16 +725,22 @@ impl SavedReport {
             }
         } else if self.run.effective_config.lang == crate::cli::Lang::Vitest {
             text.push_str(
-                "Runner: Vitest (JavaScript/TypeScript)\nFull suite; fresh command copies\n",
+                "Runner: Vitest (JavaScript/TypeScript)\nThe project's own configuration; stops at the first failure\n",
             );
             if let Some(scope) = &self.run.vitest_scope {
-                text.push_str(&format!("Package: {}\nNode: {}; pnpm: {}; Vitest: {}; Vite: {}\nManifest: {}\nLockfile: {}\n", scope.package, scope.node, scope.pnpm, scope.vitest, scope.vite, scope.manifest_fingerprint, scope.lockfile_fingerprint));
+                text.push_str(&format!(
+                    "Package: {}\nNode: {}; Vitest: {}\nCommand: {}\n",
+                    scope.package,
+                    scope.node,
+                    scope.vitest,
+                    scope.command()
+                ));
             }
         } else if self.run.effective_config.lang == crate::cli::Lang::Rust {
             text.push_str("Language: Rust\nMutation and baseline test scope: unit and integration tests, default features; doctests and ignored tests excluded\n");
             text.push_str(match self.run.effective_config.rust_build_cache {
                 crate::cli::RustBuildCache::Fresh => "Build artifacts: fresh owned directories per baseline/mutation\n",
-                crate::cli::RustBuildCache::Worker => "Build artifacts: fresh baseline; worker-local dependencies, package cleaned before each mutation build\n",
+                crate::cli::RustBuildCache::Worker => "Build artifacts: each worker rebuilds what changed, like cargo test; the original is built from scratch\n",
             });
             if let Some(scope) = &self.run.rust_scope {
                 text.push_str(&format!(
@@ -806,6 +826,7 @@ impl SavedReport {
                 ("Pending", ExecutionState::Pending),
                 ("Running", ExecutionState::Running),
                 ("Interrupted", ExecutionState::Interrupted),
+                ("Not checked (time limit)", ExecutionState::NotChecked),
             ] {
                 text.push_str(&format!(
                     "{name}: {}\n",
@@ -860,15 +881,7 @@ impl SavedReport {
             let state = execution
                 .outcome
                 .map(|outcome| outcome.to_string())
-                .unwrap_or_else(|| {
-                    match execution.state {
-                        ExecutionState::Pending => "pending",
-                        ExecutionState::Running => "running",
-                        ExecutionState::Interrupted => "interrupted",
-                        ExecutionState::Completed => "completed",
-                    }
-                    .into()
-                });
+                .unwrap_or_else(|| execution.state.label().into());
             text.push_str(&format!(
                 "  {}: {state}\n    Diff: {}\n",
                 self.description(execution.id),

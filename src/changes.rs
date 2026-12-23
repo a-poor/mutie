@@ -1,4 +1,5 @@
-//! Line selection for `--since`: source lines that differ from a Git revision.
+//! Line selection for `--since`: source lines that differ from a Git revision, and the
+//! lines on either side of removed code.
 //! Git only narrows mutation locations. Baselines and test suites stay complete.
 use std::{
     collections::BTreeMap,
@@ -134,7 +135,7 @@ impl Changes {
         )
     }
 
-    /// Whether the mutation touches an added or modified line. Discovery must have
+    /// Whether the mutation touches a selected line. Discovery must have
     /// read the same bytes that Git compared, otherwise line numbers are meaningless.
     pub fn touches(&self, mutation: &Mutation) -> Result<bool> {
         let path = &mutation.file.path;
@@ -203,33 +204,44 @@ fn changed_lines(patch: &[u8]) -> Result<BTreeMap<PathBuf, Vec<Lines>>> {
     let mut files = BTreeMap::<PathBuf, Vec<_>>::new();
     let mut header = false;
     let mut path = None;
+    // Lines around a removal, held until it turns out to remove more than blank lines.
+    let mut around = None;
     for line in patch.split(|&byte| byte == b'\n') {
+        let mut changed = None;
         if line.starts_with(b"diff --git ") {
-            (header, path) = (true, None);
+            (header, path, around) = (true, None, None);
         } else if header && line.starts_with(b"+++ ") {
             path = new_path(&line[4..])?;
         } else if line.starts_with(b"@@ ") {
             header = false;
-            let range = new_range(&String::from_utf8_lossy(line))
+            let (start, count) = new_range(&String::from_utf8_lossy(line))
                 .context("unrecognized git hunk header")?;
-            // A pure deletion leaves no new line to mutate.
-            if let Some(range) = range {
-                files
-                    .entry(path.clone().context("git hunk has no file name")?)
-                    .or_default()
-                    .push(range);
+            if count == 0 {
+                // Removed lines can't be mutated, so check the code they were next to.
+                // `start` is the line before them, or zero at the top of the file.
+                around = Some((start, start + 1));
+            } else {
+                (changed, around) = (Some((start, start + count - 1)), None);
             }
+        } else if line.starts_with(b"-") && !line[1..].trim_ascii().is_empty() {
+            // Deleted files have no new path, and nothing left to check.
+            changed = around.take().filter(|_| path.is_some());
+        }
+        if let Some(lines) = changed {
+            files
+                .entry(path.clone().context("git hunk has no file name")?)
+                .or_default()
+                .push(lines);
         }
     }
     Ok(files)
 }
 
-/// `@@ -a[,b] +start[,count] @@`; `Some(None)` is a hunk without new lines.
-fn new_range(header: &str) -> Option<Option<Lines>> {
+/// Start and count from `@@ -a[,b] +start[,count] @@`.
+fn new_range(header: &str) -> Option<(usize, usize)> {
     let new = header.split(' ').nth(2)?.strip_prefix('+')?;
     let (start, count) = new.split_once(',').unwrap_or((new, "1"));
-    let (start, count): (usize, usize) = (start.parse().ok()?, count.parse().ok()?);
-    Some((count > 0).then(|| (start, start + count - 1)))
+    Some((start.parse().ok()?, count.parse().ok()?))
 }
 
 /// Git C-quotes names containing quotes, backslashes or control characters, and
@@ -429,8 +441,42 @@ mod tests {
         );
         assert_eq!(
             repository.selected("module", "HEAD")?,
-            ["binary.go:3", "quo\"te é.go:5", "renamed.go:4"]
+            [
+                "binary.go:3",
+                "quo\"te é.go:5",
+                "removed_line.go:3",
+                "removed_line.go:4",
+                "renamed.go:4"
+            ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn removed_code_selects_the_lines_on_either_side() -> Result<()> {
+        let repository = Repository::new();
+        let lines = ["var a = true\n", "var b = true\n", "\n", "var c = true\n"];
+        let source = |kept: &[usize]| {
+            let kept: String = kept.iter().map(|&line| lines[line]).collect();
+            format!("package p\n{kept}")
+        };
+        repository.write("a.go", &source(&[0, 1, 2, 3]));
+        repository.commit();
+        for (kept, selected) in [
+            (&[1, 2, 3][..], &["a.go:2"][..]),
+            (&[0, 2, 3], &["a.go:2"]),
+            (&[0, 3], &["a.go:2", "a.go:3"]),
+            (&[0, 1, 2], &[]),
+            (&[0, 1], &["a.go:3"]),
+            // Only a blank line went away.
+            (&[0, 1, 3], &[]),
+            (&[], &[]),
+        ] {
+            repository.write("a.go", &source(kept));
+            assert_eq!(repository.selected("", "HEAD")?, selected, "{kept:?}");
+        }
+        repository.write("a.go", "");
+        assert_eq!(repository.selected("", "HEAD")?, Vec::<String>::new());
         Ok(())
     }
 
@@ -495,7 +541,7 @@ mod tests {
         let patch = b"diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,2 +1,2 @@ x\n--- a/fake\n-@@ -1 +9 @@\n+++ b/fake.go\n+@@ -1 +9 @@\n@@ -9 +8,0 @@\n-gone\n";
         let files = changed_lines(patch)?;
         assert_eq!(files.len(), 1);
-        assert_eq!(files[Path::new("a.go")], [(1, 2)]);
+        assert_eq!(files[Path::new("a.go")], [(1, 2), (8, 9)]);
         assert_eq!(unquote(b"a\\\\b\\\"\\303\\251\\t")?, "a\\b\"é\t".as_bytes());
         for invalid in [&b"\\"[..], b"\\x", b"\\39", b"\\389"] {
             assert!(unquote(invalid).is_err());
